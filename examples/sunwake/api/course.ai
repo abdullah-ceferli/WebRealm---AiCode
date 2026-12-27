@@ -1,0 +1,16 @@
+# Distances are in metres. Lanes run from -2 to 2.
+new course object
+put course "distance" 1800
+put course "hull" 3
+put course "bonus" 100
+new rows array
+range i 44
+  new row object
+  put row "z" add 25 mul i 40
+  set lane sub mod add mul i 7 3 5 2
+  put row "gem" lane
+  put row "rock" sub mod add lane 4 5 2
+  push rows row
+end
+put course "rows" rows
+return course

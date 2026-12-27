@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sunwake · WebRealm</title>
+  <meta name="theme-color" content="#090d1a">
+  <link href="/style.css" rel="stylesheet">
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 64 48" aria-hidden="true">
+        <path fill="#ffad56" d="M10 21a22 22 0 0 1 44 0H10Z"/>
+        <path fill="#ff794d" d="M3 25h55l-7 5H0zm7 9h37l-7 5H6zm7 9h19l-7 5H13z"/>
+        <path stroke="#0b1020" stroke-width="2" d="M9 17h46M11 12h42M15 7h34"/>
+      </svg>
+      <h1>SUN<span>WAKE</span></h1>
+    </div>
+    <nav aria-label="Game options">
+      <div class="toggle" role="group" aria-label="View">
+        <button id="flat" aria-pressed="false">2D</button>
+        <button id="perspective" aria-pressed="true">3D</button>
+      </div>
+      <button class="icon" id="pause" aria-label="Pause game" title="Pause (P)" disabled>
+        <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></svg>
+      </button>
+      <button class="icon" id="expand" aria-label="Toggle fullscreen" title="Fullscreen (F)">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
+      </button>
+    </nav>
+  </header>
+  <section id="stage" aria-label="Sunwake racing course">
+    <canvas id="water"></canvas><canvas id="world"></canvas>
+    <div class="hud">
+      <div class="points"><small>Score</small><strong id="score">000000</strong></div>
+      <div class="course">
+        <div><b id="meters">0</b><span id="distance"> / 1,800 m</span></div>
+        <div class="bar"><i id="progress"></i></div>
+      </div>
+      <div class="status"><small>Hull</small><div id="hull"></div></div>
+    </div>
+    <div id="message" aria-live="polite"><small id="eyebrow"></small><h2 id="title"></h2><p id="detail"></p></div>
+    <div class="action">
+      <button id="play" disabled><svg viewBox="0 0 20 20"><path fill="currentColor" d="M4 2L18 10 4 18Z"/></svg><span>Loading…</span></button>
+    </div>
+    <div id="flash"></div>
+  </section>
+  <footer>
+    <div class="controls">
+      <span class="desktop"><kbd>←</kbd><kbd>→</kbd> or <kbd>A</kbd><kbd>D</kbd> Steer</span>
+      <span class="touch">Drag to steer</span>
+      <span class="legend"><i class="gem"></i> Collect</span>
+      <span class="legend"><i class="mine"></i> Avoid</span>
+    </div>
+    <div class="record"><svg viewBox="0 0 24 24"><path d="M6 4h12v5c0 9-12 9-12 0ZM6 6H2q0 7 6 7m10-7h4q0 7-6 7M12 16v4m-4 1h8"/></svg>Best <b id="best">0</b></div>
+  </footer>
+  <div class="credit">Built with <a href="https://github.com/abdullah-ceferli/WebRealm---AiCode">WebRealm</a> <span>×</span> AICode</div>
+</main>
+<script type="module" src="/game.js"></script>
+</body></html>

@@ -1,0 +1,5 @@
+json req
+set name as str get get req "params" "name"
+new result object
+put result "message" cat "Hello, " cat name "!"
+return result

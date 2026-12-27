@@ -1,0 +1,6 @@
+{
+  "routes": {
+    "GET /api/course": "course",
+    "POST /api/finish": "finish"
+  }
+}

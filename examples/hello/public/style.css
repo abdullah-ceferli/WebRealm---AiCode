@@ -1,0 +1,12 @@
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top left,#173941,transparent 65%),#0d1321;color:#f9f8ee;display:grid;place-items:center;min-height:100svh;font:17px system-ui}
+main{width:min(90%,580px);padding:35px 0}
+.brand,em,output{color:#72e8cd;font-style:normal}
+.brand{font-weight:800}
+h1{font-size:clamp(44px,8vw,84px);line-height:1;letter-spacing:-.065em;margin:44px 0}
+form div{display:flex;gap:8px;margin-top:10px}
+input,button{border:0;padding:16px;font:inherit;border-radius:10px}
+input{min-width:0;flex:1}
+button{cursor:pointer;background:#ff9266;color:#1f1411;font-weight:700}
+output{display:block;font-size:30px;margin:30px 0}
+p{color:#b0bccc}

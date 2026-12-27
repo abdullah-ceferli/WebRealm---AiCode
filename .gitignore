@@ -1,0 +1,16 @@
+/target/
+/dist/
+/WebRealm.exe
+/WebRealm
+**/.webrealm/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+.env
+.env.*
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+/WebRealm-*.zip

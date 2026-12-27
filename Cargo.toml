@@ -1,0 +1,25 @@
+[package]
+name = "webrealm"
+version = "0.1.0"
+edition = "2024"
+description = "WebRealm — HTML, games and AICode in one local development server"
+repository = "https://github.com/abdullah-ceferli/WebRealm---AiCode"
+publish = false
+
+[[bin]]
+name = "WebRealm"
+path = "src/main.rs"
+
+[dependencies]
+aicode = { git = "https://github.com/abdullah-ceferli/AiCode.git", rev = "60efb85dfc9bbc0c66a86f8feab0500837600dc3" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync"] }
+serde_json = "1"
+percent-encoding = "2"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = true

@@ -1,0 +1,20 @@
+# Recompute points on the host. Counts are supplied by the local game.
+json req
+set body get req "body"
+set distance try as int get body "distance" catch e -1
+set gems try as int get body "gems" catch e -1
+set course call course
+set limit get course "rows"
+new reply object
+if or or lt distance 0 gt distance as int get course "distance" or lt gems 0 gt gems count limit row le as int get row "z" add distance 3
+  put reply "status" 422
+  put reply "body" "Invalid run"
+else
+  set score add distance mul gems as int get course "bonus"
+  new result object
+  put result "score" score
+  put result "complete" eq distance as int get course "distance"
+  put reply "status" 200
+  put reply "body" result
+end
+return reply

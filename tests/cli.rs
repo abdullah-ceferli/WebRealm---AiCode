@@ -1,0 +1,213 @@
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
+
+const CLI: &str = env!("CARGO_BIN_EXE_WebRealm");
+
+struct Folder(PathBuf);
+impl Folder {
+    fn new() -> Self {
+        static ID: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "webrealm-{}-{}",
+            std::process::id(),
+            ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+    fn call(&self, args: &[&str], ok: bool) -> String {
+        let result = Command::new(CLI)
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.success(),
+            ok,
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(if ok { result.stdout } else { result.stderr }).unwrap()
+    }
+}
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if self.0.parent() == Some(std::env::temp_dir().as_path())
+            && self.0.symlink_metadata().is_ok_and(|m| m.is_dir())
+        {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+}
+
+struct Server(Child, u16);
+impl Server {
+    fn start(cli: &Path, dir: &Path, args: &[&str]) -> Self {
+        let mut server = Self(
+            Command::new(cli)
+                .current_dir(dir)
+                .args(args)
+                .args(["--port", "0"])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+            0,
+        );
+        let mut line = String::new();
+        BufReader::new(server.0.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        server.1 = line
+            .trim()
+            .trim_end_matches('/')
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        server
+    }
+    fn request(&self, method: &str, url: &str, headers: &str, body: &str, expected: u16) -> String {
+        let mut socket = TcpStream::connect(("127.0.0.1", self.1)).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(socket,"{method} {url} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n{headers}Content-Length: {}\r\n\r\n{body}",self.1,body.len()).unwrap();
+        let mut data = String::new();
+        socket.read_to_string(&mut data).unwrap();
+        assert!(
+            data.starts_with(&format!("HTTP/1.1 {expected} ")),
+            "{url}: {data}"
+        );
+        data.split_once("\r\n\r\n").unwrap().1.to_string()
+    }
+    fn get(&self, path: &str) -> String {
+        self.request("GET", path, "", "", 200)
+    }
+    fn post(&self, path: &str, body: &str, status: u16) -> String {
+        self.request(
+            "POST",
+            path,
+            "Content-Type: application/json\r\n",
+            body,
+            status,
+        )
+    }
+}
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn both_starters_and_non_destructive_builds() {
+    let temp = Folder::new();
+    assert!(
+        temp.call(&["--version"], true)
+            .starts_with("WebRealm 0.1.0 (AICode 2.")
+    );
+    for kind in ["web", "game"] {
+        temp.call(&["new", kind, "--template", kind], true);
+        assert!(temp.call(&["check", kind], true).contains("\"ok\":true"));
+        temp.call(&["new", kind], false);
+    }
+    temp.call(&["build", "web", "--out", "standalone"], true);
+    temp.call(&["build", "web", "--out", "standalone"], false);
+    let root = temp.0.join("standalone");
+    let cli = root.join(format!("WebRealm{}", std::env::consts::EXE_SUFFIX));
+    let server = Server::start(&cli, &root, &["serve"]);
+    assert!(server.get("/").contains("WebRealm"));
+    assert!(server.get("/api/hello/Ada").contains("Hello, Ada!"));
+}
+
+#[test]
+fn invalid_projects_fail_before_serving() {
+    let temp = Folder::new();
+    temp.call(&["new", "app"], true);
+    temp.call(&["new", "missing", "--template", "oops"], false);
+    assert!(!temp.0.join("missing").exists());
+    fs::write(
+        temp.0.join("app/api/routes.json"),
+        r#"{"routes":{"GET /oops":"course"}}"#,
+    )
+    .unwrap();
+    assert!(temp.call(&["check", "app"], false).contains("/api/"));
+    fs::write(temp.0.join("app/public/private.ai"), "return 1").unwrap();
+    assert!(temp.call(&["check", "app"], false).contains("private.ai"));
+    temp.call(&["build", "app"], false);
+    assert!(!temp.0.join("app/dist").exists());
+}
+
+#[test]
+fn embedded_demo_scores_and_assets() {
+    let temp = Folder::new();
+    let server = Server::start(Path::new(CLI), &temp.0, &["demo"]);
+    assert!(server.get("/").contains("Sunwake"));
+    assert!(server.get("/webrealm.js").contains("class Mesh"));
+    let course: serde_json::Value = serde_json::from_str(&server.get("/api/course")).unwrap();
+    assert_eq!(course["rows"].as_array().unwrap().len(), 44);
+    let body = server.post("/api/finish", r#"{"distance":1800,"gems":10}"#, 200);
+    assert_eq!(body, r#"{"complete":true,"score":2800}"#);
+    for invalid in [
+        r#"{"distance":1,"gems":1}"#,
+        r#"{"distance":1801,"gems":0}"#,
+        "{}",
+    ] {
+        server.post("/api/finish", invalid, 422);
+    }
+    server.post("/api/finish", r#"{"gems":1,"gems":2}"#, 400);
+    server.request("POST", "/api/finish", "", "{}", 415);
+    server.request("GET", "/api/finish", "", "", 405);
+    server.request(
+        "GET",
+        "/api/course",
+        "Origin: https://example.org\r\n",
+        "",
+        403,
+    );
+    server.request("GET", "/api/course.ai", "", "", 404);
+    server.request("GET", "/%2e%2e/api/course.ai", "", "", 400);
+    assert_eq!(server.request("HEAD", "/", "", "", 200), "");
+}
+
+#[test]
+fn refresh_publishes_only_a_checked_snapshot() {
+    let temp = Folder::new();
+    temp.call(&["new", "app", "--template", "web"], true);
+    let server = Server::start(Path::new(CLI), &temp.0, &["dev", "app"]);
+    let path = temp.0.join("app/api/greet.ai");
+    fs::write(&path, "bad code").unwrap();
+    server.request("GET", "/", "", "", 422);
+    assert!(server.get("/api/hello/Lee").contains("Hello, Lee!"));
+    fs::write(&path, "return 99").unwrap();
+    server.get("/");
+    assert_eq!(server.get("/api/hello/Lee"), "99");
+}
+
+#[test]
+fn database_grants_are_explicit() {
+    let temp = Folder::new();
+    temp.call(&["new", "app", "--template", "web"], true);
+    fs::write(
+        temp.0.join("app/api/greet.ai"),
+        r#"return query "SELECT 7 AS n" []"#,
+    )
+    .unwrap();
+    let denied = Server::start(Path::new(CLI), &temp.0, &["serve", "app"]);
+    denied.request("GET", "/api/hello/Ada", "", "", 500);
+    let granted = Server::start(
+        Path::new(CLI),
+        &temp.0,
+        &["serve", "app", "--db", ":memory:"],
+    );
+    assert_eq!(granted.get("/api/hello/Ada"), r#"[{"n":7}]"#);
+}

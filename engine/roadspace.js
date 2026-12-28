@@ -1,6 +1,6 @@
 // Work in local metres. A point beside one carriageway can still be in
 // an intersecting street or the opposite carriageway. Index all of them.
-const pitch=20, cell=n=>Math.floor(n/pitch), code=(x,z)=>x*256+z;
+const pitch=20, cell=n=>Math.floor(n/pitch), code=(x,z)=>x*32768+z;
 export function roadSpace(city){
   const grid=new Map();
   for(const road of city){

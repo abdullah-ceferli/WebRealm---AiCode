@@ -1,0 +1,10 @@
+# Reusable city scene with driving, traffic, on-foot play and a room.
+json base json vehicle json traffic json walker int capacity
+assert ge capacity 2
+assert le capacity 16
+set scene base
+put scene "vehicle" vehicle
+put scene "traffic" traffic
+put scene "walker" walker
+put scene "multiplayer" capacity
+return scene

@@ -4,7 +4,17 @@ Build HTML apps and playable 2D or 3D browser games with [AICode](https://github
 
 [Release history and roadmap through v2.0](WebRealm%20Updates.html) · Download the HTML file and open it locally for the interactive version.
 
-![Two players sharing Neftçilər prospekti in WebRealm v0.8](docs/shared.webp)
+![WebRealm 1.0 driving in the separate Bakı city game](docs/city.webp)
+
+## WebRealm 1.0
+
+Use the [AICode city API](docs/API.md) to combine a map, viewpoints, a vehicle, local traffic, a walking character and an optional multiplayer room. The v0.9 graphics controls in the info menu offer **Auto**, **Performance** and **High detail**. See the API guide for measured results and device limits.
+
+The included `baku` starter is the offline 1 km² pilot. The separate **Bakı** game uses the same host and a 53 MB city atlas covering all 12 districts. Start it with `WebRealm dev ../Baku --port 8084` when the game is installed beside this checkout. Open **Map** to visit a district, choose **Full map** to see the whole region or press **N** to plan a drive or walk. The server loads the archive once. The browser requests nearby streets as you travel.
+
+![Bakı city map in WebRealm](docs/network.webp)
+
+Map imagery © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under ODbL. The city game supplements mapped buildings with [Microsoft Global ML Building Footprints](https://github.com/microsoft/GlobalMLBuildingFootprints) under [CDLA Permissive 2.0](https://cdla.dev/permissive-2-0/). The game directory holds the city map, converter and notices. The engine download includes only the pilot data.
 
 ## Install from GitHub
 
@@ -109,7 +119,7 @@ return scene
 WebRealm dev CityGame
 ```
 
-The v0.8 package includes `vehicle`, `traffic`, `walker` and `multiplayer` with the arguments described above. An older project without a vehicle field will open in Street mode. Keep `aicode.json`, `aicode.lock` and the installed snapshot together. After editing shared `framework/*.ai`, run `.\AiCode\aicode.exe update CityGame\src webrealm`. Rebuild the central WebRealm executable for changes under `engine/` or `src/` in this repository. `WebRealm build CityGame` packages the selected map, game sources, pins, installed library and host for offline use.
+The v1.0 package also supports `webrealm.explore` to compose all four settings in one call. See [the reusable example](docs/API.md#reusable-starter). An older project without a vehicle field will open in Street mode. Keep `aicode.json`, `aicode.lock` and the installed snapshot together. After editing shared `framework/*.ai`, run `.\AiCode\aicode.exe update CityGame\src webrealm`. Rebuild the central WebRealm executable for changes under `engine/` or `src/` in this repository. `WebRealm build CityGame` packages the selected map, game sources, pins, installed library and host for offline use.
 
 ## Fly a world from one AICode file
 
@@ -298,6 +308,7 @@ cargo clippy --release --all-targets --locked -- -D warnings
 cargo build --release --locked
 node --test tests/driving.mjs tests/traffic.mjs
 node tests/browser.cjs
+node tests/profile.cjs
 ```
 
 The browser check uses Node 22+ and Chrome with a fresh test profile under `target/`. Set `WEBREALM_CHROME` to the Chrome executable when it is outside the standard Windows install path. The driving tests cover steering, braking, reverse, collisions, lane placement and camera clearance. The browser test exercises driving with keyboard and multi-touch controls, measures fixture clearance, checks the eight city viewpoints and photo export, checks rendered pixels, emulates phone touch and rotation in Chrome, exercises all four starters, checks binary terrain streaming and tile eviction and writes screenshots under `target/`. The district checks cover both networks across all viewpoint pairs, traffic, walking, parking and a second browser tab with induced latency and offline recovery. Physical Android and iOS device checks are separate.

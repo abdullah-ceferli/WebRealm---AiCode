@@ -202,7 +202,14 @@ fn validate(mut cfg: Value) -> Result<Value> {
                 .is_some_and(|v| v.abs() <= size as f64 / 2. - 2.)
         })
     };
-    if !inside(&cfg) {
+    // A map can select a different world size. Its exact extent is
+    // checked in resolve, after identifying the file format.
+    if !inside(&cfg)
+        && !(cfg.get("map").is_some()
+            && ["x", "z"]
+                .iter()
+                .all(|k| cfg[*k].as_f64().is_some_and(|n| n.abs() <= 131070.)))
+    {
         return Err("main.ai: player spawn outside terrain".into());
     }
     if cfg.get("points").is_none() {
@@ -254,8 +261,8 @@ fn validate(mut cfg: Value) -> Result<Value> {
             (1..=64).contains(&vs.len())
                 && vs.iter().all(|v| {
                     label(&v["name"])
-                        && angle(&v["x"], 498.)
-                        && angle(&v["z"], 498.)
+                        && angle(&v["x"], 131070.)
+                        && angle(&v["z"], 131070.)
                         && angle(&v["yaw"], std::f64::consts::TAU)
                         && angle(&v["pitch"], 1.4)
                         && angle(&v["aerial"], std::f64::consts::TAU)
@@ -286,6 +293,7 @@ pub fn map_name(s: &str) -> bool {
 }
 
 pub struct World {
+    atlas: Option<crate::atlas::Atlas>,
     pub config: Value,
     pub map: Option<(String, Bytes)>,
     size: i32,
@@ -303,7 +311,7 @@ impl World {
     pub fn from_project(config: Value, maps: &Path) -> Result<Self> {
         let world = Self::resolve(validate(config)?, Some(maps), None)?;
         if world.config.get("city").is_none() {
-            return Err("Expected a WRC1 district in maps/".into());
+            return Err("Expected a WRC1 district or WRA1 atlas in maps/".into());
         }
         Ok(world)
     }
@@ -318,24 +326,52 @@ impl World {
                 map
             } else {
                 let path = root.ok_or("Missing map directory")?.join(&name);
-                read_file(&path, HEADER + 2 * ((MAX_SIZE / STEP + 1) as usize).pow(2))?
+                read_file(&path, 192 * 1024 * 1024)?
             };
+            let origins =
+                std::iter::once(&config).chain(config["views"].as_array().into_iter().flatten());
+            if data.starts_with(b"WRA1") {
+                let (atlas, city) = crate::atlas::Atlas::load(&data)?;
+                if !origins
+                    .chain(city["districts"].as_array().into_iter().flatten())
+                    .all(|p| atlas.contains(p["x"].as_f64().unwrap(), p["z"].as_f64().unwrap()))
+                {
+                    return Err("main.ai: city spawn or viewpoint outside the atlas".into());
+                }
+                config["city"] = city;
+                config["size"] = json!(262144);
+                return Ok(Self {
+                    atlas: Some(atlas),
+                    config,
+                    map: Some((name, data)),
+                    size: 262144,
+                    seed: 0,
+                    relief: 0.,
+                });
+            }
             if data.starts_with(b"WRC1") {
+                if !origins.clone().all(|p| {
+                    ["x", "z"]
+                        .iter()
+                        .all(|k| p[*k].as_f64().unwrap().abs() <= 498.)
+                }) {
+                    return Err("main.ai: spawn or viewpoint outside the district".into());
+                }
                 config["city"] = crate::terra::inspect(&data)?;
                 config["size"] = json!(1000);
-                if ["x", "z"]
-                    .iter()
-                    .any(|k| config[*k].as_f64().unwrap().abs() > 498.)
-                {
-                    return Err("main.ai: player outside the city".into());
-                }
                 return Ok(Self {
                     config,
+                    atlas: None,
                     map: Some((name, data)),
                     size: 1000,
                     seed: 0,
                     relief: 0.,
                 });
+            }
+            if ["x", "z"].iter().any(|k| {
+                config[*k].as_f64().unwrap().abs() > config["size"].as_f64().unwrap() / 2. - 2.
+            }) {
+                return Err("main.ai: player spawn outside terrain".into());
             }
             if data.len() < HEADER || &data[..4] != b"WRH1" {
                 return Err("Invalid .wr heightmap header".into());
@@ -360,11 +396,12 @@ impl World {
             || config.get("traffic").is_some()
         {
             return Err(
-                "Vehicles, traffic, walking characters and multiplayer require a WRC1 city map"
+                "Vehicles, traffic, walking characters and multiplayer require a WRC1 or WRA1 city map"
                     .into(),
             );
         }
         Ok(Self {
+            atlas: None,
             size: config["size"].as_i64().unwrap() as i32,
             seed: config["seed"].as_u64().unwrap() as u32,
             relief: config["relief"].as_f64().unwrap(),
@@ -421,6 +458,8 @@ impl World {
                 "/traffic.js" => Bytes::from_static(include_bytes!("../engine/traffic.js")),
                 "/room.js" => Bytes::from_static(include_bytes!("../engine/room.js")),
                 "/foot.js" => Bytes::from_static(include_bytes!("../engine/foot.js")),
+                "/atlas.js" => Bytes::from_static(include_bytes!("../engine/atlas.js")),
+                "/graph.js" => Bytes::from_static(include_bytes!("../engine/graph.js")),
                 "/actors.js" => Bytes::from_static(include_bytes!("../engine/actors.js")),
                 "/routes.js" => Bytes::from_static(include_bytes!("../engine/routes.js")),
                 "/driving.js" => Bytes::from_static(include_bytes!("../engine/driving.js")),
@@ -431,7 +470,8 @@ impl World {
                 "/roadspace.js" => Bytes::from_static(include_bytes!("../engine/roadspace.js")),
                 "/streets.js" => Bytes::from_static(include_bytes!("../engine/streets.js")),
                 "/scene.json" => Bytes::from(self.config.to_string()),
-                "/district.wr" => self.map.as_ref()?.1.clone(),
+                "/district.wr" if self.atlas.is_none() => self.map.as_ref()?.1.clone(),
+                _ if path.starts_with("/atlas/") => self.atlas.as_ref()?.asset(path)?,
                 _ => return None,
             });
         }

@@ -330,6 +330,8 @@ export class Mesh extends Geometry {
     gl.bindTexture(gl.TEXTURE_2D,this.white);
     gl.activeTexture(gl.TEXTURE0);
     for (const map of this.maps) this.upload(map);
+    for(const group of this.groups??[])this.uploadGroup(group);
+    this.bindGeometry(this.geometryBuffer);
     if (this.staticScene) gl.bufferData(gl.ARRAY_BUFFER,this.staticScene.data,gl.STATIC_DRAW);
   }
   bindGeometry(buffer) {
@@ -339,6 +341,40 @@ export class Mesh extends Geometry {
       gl.enableVertexAttribArray(id);
       gl.vertexAttribPointer(id,count,gl.FLOAT,false,stride*4,offset*4);
     }
+  }
+  sharedTexture(key,make,options){
+    this.cache??=new Map();
+    if(!this.cache.has(key))this.cache.set(key,this.texture(make(),options));
+    return this.cache.get(key);
+  }
+  uploadGroup(group){
+    const gl=this.gl;
+    group.buffer=gl.createBuffer();
+    this.bindGeometry(group.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER,group.data,gl.STATIC_DRAW);
+  }
+  captureGroup(make){
+    this.groups??=new Set();
+    this.used=0;this.batches=[];this.material();
+    const before=new Set(this.maps);
+    make();
+    const group=this.partition();
+    const shared=new Set(this.cache?.values());
+    group.maps=[...this.maps].filter(t=>!before.has(t)&&!shared.has(t));
+    this.uploadGroup(group);
+    this.groups.add(group);
+    this.used=0;this.batches=[];this.data=new Float32Array(65536);
+    this.bindGeometry(this.geometryBuffer);
+    return group;
+  }
+  dropGroup(group){
+    if(!this.groups.delete(group))return;
+    for(const t of group.maps)this.release(t);
+    this.gl.deleteBuffer(group.buffer);
+  }
+  drawGroup(group,cam,range){
+    this.bindGeometry(group.buffer);
+    this.drawBatches(this.visible(group.batches,cam,range),false);
   }
   texture(source, {repeat=false,anisotropy=1}={}) {
     const w = source.naturalWidth ?? source.width, h = source.naturalHeight ?? source.height;
@@ -402,11 +438,64 @@ export class Mesh extends Geometry {
       gl.uniform4f(u.shadowColor,...rgb(shadow.color ?? 0x10162c),clamp(shadow.opacity ?? .40,0,1));
     }
   }
+  // Bin static triangles once. Each bin keeps the complete triangle bounds,
+  // including tall roofs and long segments straddling a cell boundary.
+  partition(width=96) {
+    const out=new Float32Array(this.used),batches=[];
+    let dst=0;
+    for(const batch of this.batches){
+      if(batch.count<3000){
+        out.set(this.data.subarray(batch.first*stride,(batch.first+batch.count)*stride),dst);
+        batches.push({...batch,first:dst/stride});
+        dst+=batch.count*stride;
+        continue;
+      }
+      const cells=new Map();
+      for(let i=batch.first*stride;i<(batch.first+batch.count)*stride;i+=33){
+        const k=Math.floor(this.data[i]/width)*65536+Math.floor(this.data[i+2]/width);
+        let cell=cells.get(k);
+        if(!cell){cell=[];cells.set(k,cell)}
+        cell.push(i);
+      }
+      for(const indices of cells.values()){
+        const first=dst/stride;
+        let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity,high=0;
+        for(const i of indices){
+          for(let j=i;j<i+33;j+=11){
+            const x=this.data[j],z=this.data[j+2];
+            minX=Math.min(minX,x);minZ=Math.min(minZ,z);high=Math.max(high,this.data[j+1]);
+            maxX=Math.max(maxX,x);maxZ=Math.max(maxZ,z);
+          }
+          out.set(this.data.subarray(i,i+33),dst);dst+=33;
+        }
+        const x=(minX+maxX)*.5,z=(minZ+maxZ)*.5,r=Math.hypot(maxX-x,maxZ-z);
+        batches.push({...batch,first,count:dst/stride-first,bounds:{x,z,r,high}});
+      }
+    }
+    return {data:out,batches};
+  }
+  visible(batches,cam,range){
+    const {yaw,pitch,focal}=cam,s=Math.sin(yaw),c=Math.cos(yaw);
+    const slope=this.canvas.width/(2*focal*this.canvas.height),pad=Math.hypot(1,slope);
+    const up=Math.sin(pitch),forward=Math.cos(pitch);
+    const list=[];
+    for(const b of batches){
+      if(b.bounds){
+        const {x,z,r,high}=b.bounds,dx=x-cam.x,dz=z-cam.z;
+        if(dx*dx+dz*dz>(range+r)**2)continue;
+        const depth=(dx*s+dz*c)*forward+Math.max(-cam.y*up,(high-cam.y)*up);
+        if(depth+r<0||Math.abs(dx*c-dz*s)>slope*depth+pad*r)continue;
+      }
+      this.submitted+=b.count/3;
+      list.push(b);
+    }
+    return list;
+  }
   // Reuse one GPU upload for a static city. begin() still updates the view,
   // sunlight and fog. A normal end() returns to streaming geometry.
-  retain() {
+  retain(spatial=false) {
     const gl=this.gl;
-    this.staticScene={data:this.pack(),batches:this.batches.slice()};
+    this.staticScene=spatial?this.partition():{data:this.pack(),batches:this.batches.slice()};
     gl.bufferData(gl.ARRAY_BUFFER,this.staticScene.data,gl.STATIC_DRAW);
     this.data=new Float32Array(65536);
     this.batches=[];
@@ -429,9 +518,11 @@ export class Mesh extends Geometry {
     if(this.shadows){gl.disable(gl.BLEND);gl.depthFunc(gl.LEQUAL)}
     this.bindGeometry(this.geometryBuffer);
   }
-  replay(castShadows=this.shadows) {
+  replay(castShadows=this.shadows,cam=null,range=Infinity) {
     if(!this.staticScene)throw new Error('Call retain before replay');
-    this.drawBatches(this.staticScene.batches,castShadows);
+    this.submitted=0;
+    const batches=this.staticScene.batches;
+    this.drawBatches(cam?this.visible(batches,cam,range):batches,castShadows);
   }
   end() {
     const gl=this.gl;

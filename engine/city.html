@@ -12,7 +12,7 @@
 <header>
   <div class="brand panel">
     <svg viewBox="0 0 42 44" aria-hidden="true"><path fill="#e5aa62" d="m21 1 20 11-20 11L1 12z"/><path fill="#fbe3b1" d="m1 17 20 11 20-11v6L21 34 1 23z"/><path fill="#c98a49" d="M1 28 21 39 41 28v5L21 44 1 33z"/></svg>
-    <div><h1 id="title">Bakı</h1><small>Terra &nbsp; / &nbsp; 1 km²</small></div>
+    <div><h1 id="title">Bakı</h1><small id="area">Terra &nbsp; / &nbsp; 1 km²</small></div>
   </div>
   <nav class="panel" aria-label="View">
     <button id="drive" title="Drive (V)"><svg viewBox="0 0 24 24"><path d="m4 10 2.3-5h11.4l2.3 5 1 2v6H3v-6zM4 10h16M6 14h2m8 0h2M5 18v2m14-2v2"/></svg>Drive</button>
@@ -30,6 +30,10 @@
 <div id="guidance" class="panel" hidden>
   <strong id="turnIcon"></strong><div><b id="turnText"></b><span id="remaining"></span></div>
   <button id="cancelRoute" aria-label="End route">×</button>
+</div>
+<div id="mapTools" class="panel" hidden>
+  <select id="jump" aria-label="Jump to a district or viewpoint"><option value="">Choose a destination</option></select>
+  <button id="zoomMap">Full map</button>
 </div>
 <div id="position">
   <button class="panel" id="radar" title="Open map" aria-label="Open map"><canvas id="mini" width="240" height="240"></canvas></button>
@@ -77,12 +81,17 @@
   <div class="routeFoot"><div aria-live="polite"><b id="destination"></b><span id="summary"></span></div><button id="startRoute">Start route</button></div>
 </dialog>
 <dialog id="about" class="panel">
-  <small>WebRealm Terra · v0.8</small><h2>Explore the district</h2>
+  <small>WebRealm Terra · v1.0</small><h2>Explore the district</h2>
   <div id="session" hidden>
     <div><b>Multiplayer · <span id="capacity"></span> players</b><span id="sessionState">Solo</span></div>
     <button id="join">Join</button>
   </div>
+  <p id="cityGuide" hidden>Open Map to jump to any district or choose Full map. Nearby blocks stream automatically. The game combines OpenStreetMap data with estimated heights and procedural details.</p>
   <p id="facts"></p>
+  <label class="graphics">Graphics
+    <select id="quality"><option value="auto">Auto</option><option value="eco">Performance</option><option value="high">High detail</option></select>
+  </label>
+  <span id="metrics"></span>
   <label id="trafficOption" hidden><input type="checkbox" id="trafficToggle" checked> Simulate local traffic and pedestrians</label>
   <p>Choose Route or press N for directions to a viewpoint. Pins beyond a connected road show the distance from the nearest access point.</p>
   <p id="driveHelp">Choose Drive or press V. Use W to accelerate, A and D to steer, S to brake and reverse, or Space to stop. C changes camera distance. On mobile, hold the left and right arrows to steer and the up and down arrows for pedals.</p>

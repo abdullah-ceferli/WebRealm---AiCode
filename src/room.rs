@@ -43,17 +43,17 @@ struct Pose {
     parked: Option<Parking>,
 }
 
-fn in_district(x: f64, z: f64, yaw: f64) -> bool {
-    x.abs() <= 500. && z.abs() <= 500. && yaw.abs() <= std::f64::consts::PI
+fn in_district(x: f64, z: f64, yaw: f64, half: f64) -> bool {
+    x.abs() <= half && z.abs() <= half && yaw.abs() <= std::f64::consts::PI
 }
 
 impl Pose {
-    fn valid(&self) -> bool {
-        in_district(self.x, self.z, self.yaw)
+    fn valid(&self, half: f64) -> bool {
+        in_district(self.x, self.z, self.yaw, half)
             && self.speed.abs() <= if self.mode == Mode::Drive { 56. } else { 12. }
             && self
                 .parked
-                .is_none_or(|p| self.mode != Mode::Drive && in_district(p.x, p.z, p.yaw))
+                .is_none_or(|p| self.mode != Mode::Drive && in_district(p.x, p.z, p.yaw, half))
     }
 }
 
@@ -75,6 +75,7 @@ struct Player {
 
 #[derive(Default)]
 pub struct Room {
+    half: Option<f64>,
     next: u32,
     players: HashMap<String, Player>,
 }
@@ -102,7 +103,7 @@ impl Room {
         if key.len() != 32
             || !key.bytes().all(|b| b.is_ascii_hexdigit())
             || seq == 0
-            || state.is_some_and(|s| !s.valid())
+            || state.is_some_and(|s| !s.valid(self.half.unwrap_or(500.)))
         {
             return Err(BAD);
         }
@@ -152,6 +153,7 @@ impl Room {
 pub async fn sync(
     room: &Mutex<Room>,
     limit: usize,
+    half: f64,
     headers: &HeaderMap,
     body: Body,
 ) -> Result<Response, StatusCode> {
@@ -167,10 +169,12 @@ pub async fn sync(
         .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
         .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
     let update: Update = serde_json::from_slice(&data).map_err(|_| BAD)?;
-    let snapshot = room
-        .lock()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .exchange(update, limit, Instant::now())?;
+    let mut room = room.lock().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if room.half != Some(half) {
+        room.players.clear();
+        room.half = Some(half);
+    }
+    let snapshot = room.exchange(update, limit, Instant::now())?;
     let payload = serde_json::to_vec(&snapshot).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(([(header::CONTENT_TYPE, "application/json")], payload).into_response())
 }

@@ -1,3 +1,4 @@
+import {drawOverview} from './atlas.js';
 import {directions,distance} from './navigation.js';
 
 const $=id=>document.getElementById(id);
@@ -20,8 +21,8 @@ function trace(ctx,route,x,y,size){
 }
 
 export class Navigator {
-  constructor({networks,points,map,state,mode,select,suspend,notice,redraw}){
-    Object.assign(this,{networks,points,map,state,mode,select,suspend,notice,redraw});
+  constructor({networks,points,map,state,atlas,mode,select,suspend,notice,redraw}){
+    Object.assign(this,{networks,points,map,state,atlas,mode,select,suspend,notice,redraw});
     this.active=null;this.preview=null;this.walk=false;this.last=null;this.index=0;
     this.list=points.map((p,i)=>{
       const button=document.createElement('button'),pin=document.createElement('b'),name=document.createElement('span');
@@ -42,7 +43,8 @@ export class Navigator {
     $('cancelRoute').onclick=()=>this.clear();
     $('previewMap').onclick=e=>{
       const b=e.currentTarget.getBoundingClientRect();
-      const x=((e.clientX-b.left)/b.width-.5)*1000,z=(.5-(e.clientY-b.top)/b.height)*1000;
+      const [mx,mz,scale]=this.frame;
+      const x=mx+((e.clientX-b.left)/b.width-.5)*scale,z=mz+(.5-(e.clientY-b.top)/b.height)*scale;
       let best=Infinity;
       this.points.forEach((p,i)=>{
         const d=Math.hypot(p.x-x,p.z-z);
@@ -52,9 +54,15 @@ export class Navigator {
       this.list[this.index].scrollIntoView({block:'nearest'});
     };
   }
-  open(){
+  async open(){
     if($('route').disabled||$('plan').open)return;
     this.suspend();
+    if(this.atlas && !this.graph){
+      $('route').disabled=true;
+      try{this.graph=await this.atlas.graph(this.points[0])}
+      catch(error){this.notice(error.message);return}
+      finally{$('route').disabled=false}
+    }
     this.walk=this.active?.walk??(this.mode()!=='drive');
     if($('byCar').disabled)this.walk=true;
     if($('onFoot').disabled)this.walk=false;
@@ -65,7 +73,7 @@ export class Navigator {
   }
   plan(walk,index){
     const target=this.points[index],net=this.networks[+walk];
-    return net.route(this.state,target,true);
+    return this.graph?this.graph.route(this.state,target,walk):net.route(this.state,target,true);
   }
   refresh(){
     const route=this.preview=this.plan(this.walk,this.index);
@@ -76,17 +84,27 @@ export class Navigator {
     $('destination').textContent=this.points[this.index].name;
     $('summary').textContent=route?metres(route.metres)+(route.endGap>15?' · '+metres(route.endGap)+' from pin':' · '+(this.walk?'Walking route':'Driving route')):'No connected route';
     const c=$('previewMap').getContext('2d'),size=c.canvas.width;
-    c.drawImage(this.map,0,0,size,size);
-    if(route)trace(c,route,size/2,size/2,size);
-    for(const [i,p] of this.points.entries()){
-      const x=clampIcon(.5+p.x/1000),y=clampIcon(.5-p.z/1000);
+    const goal=this.points[this.index];
+    const local=this.atlas&&distance(goal,this.atlas)<460&&distance(this.state,this.atlas)<510;
+    this.frame=!this.atlas?[0,0,1000]:local?[this.atlas.x,this.atlas.z,this.atlas.step*3]:
+      [(this.state.x+goal.x)/2,(this.state.z+goal.z)/2,Math.max(2300,distance(this.state,goal)*1.35)];
+    const [mx,mz,span]=this.frame;
+    if(this.atlas&&!local)drawOverview(c,this.atlas.image,this.frame,0,0,size);
+    else c.drawImage(this.map,0,0,size,size);
+    if(route)trace(c,route,size/2-mx*size/span,size/2+mz*size/span,1000*size/span);
+    const placed=[];
+    for(const [i,p] of [...this.points.entries()].sort(([a],[b])=>Number(b===this.index)-Number(a===this.index))){
+      if(Math.abs(p.x-mx)>span/2||Math.abs(p.z-mz)>span/2)continue;
+      const x=clampIcon(.5+(p.x-mx)/span),y=clampIcon(.5-(p.z-mz)/span);
+      if(this.atlas&&placed.some(q=>Math.hypot(x-q.x,y-q.y)<44))continue;
+      placed.push({x,y});
       c.beginPath();c.arc(x,y,i===this.index?26:21,0,Math.PI*2);
       c.fillStyle=i===this.index?'#c14522':'#16384b';c.fill();
       c.strokeStyle='white';c.lineWidth=3;c.stroke();
       c.textAlign='center';c.textBaseline='middle';c.fillStyle='white';c.font='bold 24px system-ui';c.fillText(i+1,x,y);
     }
     function clampIcon(t){return Math.max(27,Math.min(size-27,t*size))}
-    const x=(.5+this.state.x/1000)*size,y=(.5-this.state.z/1000)*size;
+    const x=(.5+(this.state.x-mx)/span)*size,y=(.5-(this.state.z-mz)/span)*size;
     c.beginPath();c.arc(x,y,11,0,Math.PI*2);c.fillStyle='#1375cc';c.fill();c.stroke();
   }
   start(){

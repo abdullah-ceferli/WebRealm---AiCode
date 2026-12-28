@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod atlas;
 mod project;
 mod room;
 mod server;

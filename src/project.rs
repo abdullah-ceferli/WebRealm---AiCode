@@ -109,6 +109,8 @@ pub fn load(root: &Path) -> Result<(World, Files)> {
     let notice = maps.join("MAP-CREDITS.md");
     if notice.try_exists()? {
         files.insert("maps/MAP-CREDITS.md".into(), read_file(&notice, MAX_BYTES)?);
+    } else if world.config["city"].get("supplemental").is_some() {
+        return Err("Include maps/MAP-CREDITS.md with the supplemental map data".into());
     } else if world.config["city"]["center"] == serde_json::json!([40.3702, 49.8367]) {
         files.insert(
             "maps/MAP-CREDITS.md".into(),

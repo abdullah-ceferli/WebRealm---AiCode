@@ -11,7 +11,7 @@ export function project(p,edge){
 
 // Priority queue for shortest paths. Multiple entries per vertex are fine,
 // since a popped entry with an outdated distance is ignored.
-class Frontier {
+export class Frontier {
   heap=[];
   push(node,d){
     const h=this.heap;
@@ -144,19 +144,21 @@ export function directions(route,yaw){
 
 export function decodeDistrict(buffer){
   const v=new DataView(buffer),text=new TextDecoder();
-  if(v.getUint32(0)!==0x57524331 || v.getUint32(4,true)!==1000)throw new Error('Expected a WRC1 district');
+  const wide=v.getUint32(0)===0x57525431;
+  if(!wide && (v.getUint32(0)!==0x57524331 || v.getUint32(4,true)!==1000))throw new Error('Expected a WRC1 or WRT1 district');
   let p=20;
   const features=[];
   for(let k=0;k<v.getUint32(16,true);k++){
     const kind=v.getUint8(p),flags=v.getUint8(p+1),count=v.getUint8(p+2);
     const rings=v.getUint8(p+3),size=v.getUint16(p+4,true)/10,len=v.getUint16(p+6,true);
-    const id=v.getUint32(p+8,true);p+=16;
+    const id=v.getUint32(p+8,true),record=v.getUint32(p+12,true);p+=16;
     const name=text.decode(new Uint8Array(buffer,p,len));p+=len;
-    const f={kind,flags,count,size,id,name,paths:[],minX:500,minZ:500,maxX:-500,maxZ:-500};
+    const f={kind,flags,count,size,id,name,record,paths:[],minX:Infinity,minZ:Infinity,maxX:-Infinity,maxZ:-Infinity};
     for(let j=0;j<rings;j++){
       const n=v.getUint16(p,true),path=[];p+=2;
       for(let i=0;i<n;i++){
-        const x=v.getInt16(p,true)/10,z=v.getInt16(p+2,true)/10;p+=4;
+        const x=(wide?v.getInt32(p,true):v.getInt16(p,true))/10;
+        const z=(wide?v.getInt32(p+4,true):v.getInt16(p+2,true))/10;p+=wide?8:4;
         f.minX=Math.min(f.minX,x);f.maxX=Math.max(f.maxX,x);
         f.minZ=Math.min(f.minZ,z);f.maxZ=Math.max(f.maxZ,z);
         path.push([x,z]);

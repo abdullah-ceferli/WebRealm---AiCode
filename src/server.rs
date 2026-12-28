@@ -97,13 +97,18 @@ async fn dispatch(host: Arc<Host>, request: Request) -> Result<Response, StatusC
     let method = parts.method.as_str();
     let raw = parts.uri.path();
     if raw == "/_webrealm/room" {
-        let capacity = host
+        let (capacity, half) = host
             .site
             .read()
             .map_err(|_| INTERNAL)?
             .world
             .as_ref()
-            .and_then(|w| w.config["multiplayer"].as_u64())
+            .and_then(|w| {
+                Some((
+                    w.config["multiplayer"].as_u64()?,
+                    w.config["size"].as_f64()? / 2.,
+                ))
+            })
             .ok_or(StatusCode::NOT_FOUND)?;
         if method != "POST" {
             return Err(StatusCode::METHOD_NOT_ALLOWED);
@@ -112,7 +117,7 @@ async fn dispatch(host: Arc<Host>, request: Request) -> Result<Response, StatusC
             .slots
             .try_acquire()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        return crate::room::sync(&host.room, capacity as usize, &parts.headers, body).await;
+        return crate::room::sync(&host.room, capacity as usize, half, &parts.headers, body).await;
     }
     if raw.starts_with("/api/") {
         let site = host.site.read().map_err(|_| INTERNAL)?.clone();

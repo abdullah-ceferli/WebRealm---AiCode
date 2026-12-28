@@ -1,4 +1,5 @@
 import {Mesh,Camera,random,clamp} from '/webrealm.js';
+import {Atlas,drawOverview} from '/atlas.js';
 import {Network,decodeDistrict} from '/navigation.js';
 import {Traffic} from '/traffic.js';
 import {drawTraffic,pedestrian} from '/actors.js';
@@ -18,7 +19,118 @@ const state={x:0,y:0,z:0,yaw:0,pitch:0},keys=new Set(),pointers=new Map();
 let obstacles=[],fixtures=[],lost=false;
 let physics,car,plate,onRoad,far=false,orbit=0,lift=0,roadTick=0;
 let networks,population,planner,lastTrafficFrame=0;
-let walker,parked=null,running=false,room;
+let walker,parked=null,running=false,room,atlas,travelling=false;
+let mapLevel=1,frameMap=[0,0,1000],mapPins=[],retryAfter=0;
+function localScene(){
+  city=atlas.city;
+  roads=city.filter(f=>[2,3,4].includes(f.kind));
+  obstacles=city.filter(f=>f.kind===1||f.kind===6);
+  networks=[new Network(city),new Network(city,true)];
+  map=mapTexture(city,false,atlas.x,atlas.z,atlas.step*3);
+  fixtures=atlas.fixtures;
+  benches.length=0;benches.push(...atlas.benches);
+  physics=new DistrictPhysics(city,[...fixtures,...benches],131072);
+  physics.bridge=roadSpace(roads.filter(f=>f.flags&32));
+  physics.mainRoads=networks[0].mainRoads();
+  const hit=physics.hit.bind(physics);
+  physics.hit=(x,z,...rest)=>atlas.contains(x,z)?hit(x,z,...rest):'Map edge';
+  onRoad=roadSpace(city);
+  if(car)car.physics=physics;
+  if(population){
+    population.physics=physics;population.networks=networks;
+    physics.movingHit=(...args)=>population.movingHit(...args);
+  }
+  stage.dataset.cell=atlas.i+':'+atlas.j;
+  stage.dataset.cells=atlas.active.size;
+  stage.dataset.distant=atlas.far.size;
+  stage.dataset.geometry=Math.round((atlas.bytes+(atlas.distant?.data.byteLength??0))/1048576);
+  stage.dataset.evictions=atlas.evictions;
+  stage.dataset.triangles=atlas.bytes/132;
+  stage.dataset.trees=fixtures.filter(p=>p.h>0).length;
+  stage.dataset.lamps=fixtures.filter(p=>!p.h).length;
+  $('drive').disabled=!mesh||lost||!physics.segments.length;
+  dirty=true;
+}
+async function relocate(target,finish){
+  if(atlas.pending||travelling)return;
+  const jump=Boolean(finish);
+  if(jump){
+    suspend();travelling=true;
+    $('loading').textContent='Loading streets…';$('loading').hidden=false;
+  }
+  stage.dataset.streaming='true';
+  try{
+    if(await atlas.move(target))localScene();
+    if(jump)finish();
+  }catch(e){
+    notice(e.message);retryAfter=performance.now()+2000;
+  }finally{
+    stage.dataset.streaming='false';
+    if(jump){travelling=false;$('loading').hidden=true}
+    dirty=true;
+  }
+}
+function goTo(index,desired='street'){
+  const p=points[index];
+  const finish=()=>{
+    if(mode!==desired)select(desired);
+    spot(index);
+  };
+  if(atlas&&!atlas.here(p))relocate(p,finish);else finish();
+}
+function atlasControls(){
+  $('area').textContent='Terra / '+Math.round(atlas.meta.areaM2/1e6).toLocaleString('en-US')+' km²';
+  $('cityGuide').hidden=false;
+  if(atlas.meta.supplemental){
+    $('cityGuide').append(' Additional buildings from Microsoft Global ML Building Footprints (CDLA Permissive 2.0).');
+  }
+  for(const [i,p] of points.entries())$('jump').add(new Option((i+1)+' · '+p.name,i));
+  $('jump').onchange=()=>{
+    if($('jump').value!=='')goTo(Number($('jump').value));
+    $('jump').value='';
+  };
+  $('zoomMap').onclick=()=>{mapLevel=(mapLevel+1)%3;dirty=true};
+}
+function drawAtlasMap(){
+  skyCache='';
+  const c=sky,upper=h<=510?85:w<=740?154:140,lower=h<=510?80:w<=740?94:116;
+  const height=Math.max(100,h-upper-lower);
+  mapSize=Math.min(w-28,height*(mapLevel===2?1.25:1.58));
+  const x=(w-mapSize)/2,y=upper+(height-mapSize)/2;
+  const [mx,mz,span]=frameMap=mapLevel===0?[atlas.x,atlas.z,atlas.step*3]:
+    mapLevel===1?[state.x,state.z,33500]:atlas.meta.frame;
+  $('zoomMap').textContent=['City','Full map','Local'][mapLevel];
+  const scale=mapSize/span,ox=w/2-mx*scale,oy=y+mapSize/2+mz*scale;
+  state.mapLeft=x;state.mapTop=y;
+  c.fillStyle='#192e3b';c.fillRect(0,0,w,h);
+  const top=Math.max(y,upper),bottom=Math.min(y+mapSize,upper+height);
+  state.mapClip=[top,bottom];
+  c.save();c.beginPath();c.roundRect(x,top,mapSize,bottom-top,13);c.clip();
+  if(!mapLevel)c.drawImage(map,x,y,mapSize,mapSize);
+  else drawOverview(c,atlas.image,frameMap,x,y,mapSize);
+  planner.draw(c,ox,oy,1000*scale);room?.markers(c,ox,oy,1000*scale);
+  mapPins=[];
+  for(let i=points.length-1;i>=0;i--){
+    const p=points[i],u=ox+p.x*scale,v=oy-p.z*scale;
+    if(u<x+9||u>x+mapSize-9||v<top+9||v>bottom-9||
+      mapPins.some(q=>Math.hypot(q.x-u,q.y-v)<25)||Math.hypot(p.x-state.x,p.z-state.z)*scale<17)continue;
+    mapPins.push({x:u,y:v,i});
+    c.fillStyle='#153448';c.beginPath();c.arc(u,v,12,0,tau);c.fill();c.strokeStyle='white';c.stroke();
+    c.fillStyle='white';c.textAlign='center';c.font='bold 12px system-ui';c.fillText(i+1,u,v+4);
+    if(i>=cfg.views?.length && mapLevel===1 && w>860){
+      const label=c.measureText(p.name).width+14;
+      if(!mapPins.some(q=>q.i!==i&&Math.abs(q.y-v)<28&&Math.abs(q.x-u)<label+24)){
+        const dir=u+label+16>x+mapSize?-1:1;
+        c.fillStyle='#19384cdd';c.beginPath();c.roundRect(u+dir*14-(dir<0?label:0),v-10,label,20,6);c.fill();
+        c.fillStyle='#ffebce';c.fillText(p.name,u+dir*(14+label/2),v+4);
+      }
+    }
+  }
+  marker(c,ox+state.x*scale,oy-state.z*scale,14);
+  c.restore();
+  c.fillStyle='#f6c381';c.textAlign='center';c.font='600 13px system-ui';
+  c.fillText(['Local streets','City view','Bakı · 12 districts'][mapLevel]+'    /    N ↑',w/2,upper-9);
+}
 function pose(){
   const driving=mode==='drive',walking=mode==='street';
   const yaw=walking&&walker?walker.yaw:state.yaw;
@@ -122,6 +234,20 @@ function suspend(){
 }
 const touch=matchMedia('(pointer:coarse)').matches, tau=2*Math.PI;
 let cfg,mesh,map,city,roads,points,cursor=0,mode='street',compact,dirty=true,ready=false;
+let quality='auto',renderScale=1,frameSum=0,frameCount=0,average=0;
+function trackFrame(ms){
+  if(ms<=0 || ms>800 || document.hidden)return;
+  frameSum+=ms;
+  if(++frameCount<45)return;
+  average=frameSum/frameCount;frameCount=frameSum=0;
+  if(quality!=='auto')return;
+  const next=clamp(renderScale+(average>39?-.1:average<19?.05:0),.68,1);
+  if(next!==renderScale){
+    renderScale=next;
+    mesh.resize(w,h,ratio*renderScale);
+    dirty=true;
+  }
+}
 let w,h,ratio,previous=0,toastTimer,skyCache='',mapSize=0;
 // Inspection is opt-in. Return copies so tooling cannot change collision data.
 export function inspectDistrict(){
@@ -138,7 +264,7 @@ function size(){
     c.canvas.width=Math.round(w*ratio);c.canvas.height=Math.round(h*ratio);
     c.setTransform(ratio,0,0,ratio,0,0);
   }
-  mesh?.resize(w,h,ratio);
+  mesh?.resize(w,h,ratio*renderScale);
   skyCache='';dirty=true;releaseInputs();
 }
 function backdrop(){
@@ -163,15 +289,18 @@ function backdrop(){
 }
 function drawScene(){
   const high=mode==='aerial';
-  Object.assign(cam,state,{focal:clamp(.68*w/h,.50,high?.89:.81),horizon:.5,fog:high?890:435});
+  Object.assign(cam,state,{focal:clamp(.68*w/h,.50,high?.89:.81),horizon:.5,fog:high?(atlas?790:890):435});
   const driving=mode==='drive',moving=population?.actors.length;
   if(driving)car.chase(cam,orbit,lift,far);
   const hero=mode==='street'&&walker?.camera(cam,physics);
   const dynamic=driving||moving||hero||parked||room?.peers.size;
   backdrop();
   mesh.begin(cam,{direction:sun,ambient:.58,color:0xffedd6,strength:cfg.sun*.76,
-    shadow:dynamic?{y:.052,opacity:.43,color:0x0d1520}:null});
-  mesh.replay(false);
+    shadow:dynamic&&quality!=='eco'?{y:.052,opacity:.43,color:0x0d1520}:null});
+  const range=high?1100:quality==='high'?850:quality==='eco'?295:compact?355:460;
+  mesh.replay(false,cam,range);
+  atlas?.draw(cam,range);
+  stage.dataset.vertices=mesh.submitted;
   if(moving)drawTraffic(mesh,population,cam);
   if(hero){mesh.material();pedestrian(mesh,walker)}
   if(driving||parked)coupe(mesh,car,plate);
@@ -198,6 +327,7 @@ function marker(c,x,y,r){
   c.strokeStyle='white';c.lineWidth=r*.27;c.stroke();c.fillStyle='#bd4022';c.fill();c.restore();
 }
 function drawMap(){
+  if(atlas)return drawAtlasMap();
   skyCache='';const pad=w<=740&&h>510?128:88;
   mapSize=Math.max(120,Math.min(h-pad-80,w-26));
   const c=sky,x=(w-mapSize)/2,y=(h-mapSize)/2+(pad-80)/2;
@@ -223,7 +353,8 @@ function draw(){
     drawScene();
     mini.fillStyle='#96b4c4';mini.fillRect(0,0,240,240);
     const zoom=mode==='aerial'?515:planner.route?1850:1050;
-    mini.drawImage(map,120-(.5+state.x/1000)*zoom,120-(.5-state.z/1000)*zoom,zoom,zoom);
+    const span=atlas?atlas.step*3:1000,dx=state.x-(atlas?.x??0),dz=state.z-(atlas?.z??0);
+    mini.drawImage(map,120-(span/2+dx)*zoom/1000,120-(span/2-dz)*zoom/1000,span*zoom/1000,span*zoom/1000);
     planner.draw(mini,120-state.x*zoom/1000,120+state.z*zoom/1000,zoom);
     room?.markers(mini,120-state.x*zoom/1000,120+state.z*zoom/1000,zoom);
     marker(mini,120,120,24);
@@ -244,7 +375,7 @@ function clearSpawn(){
   for(let radius=1;radius<130;radius+=1.25){
     for(let i=0;i<32;i++){
       const x=state.x+radius*Math.cos(i*tau/32),z=state.z+radius*Math.sin(i*tau/32);
-      if(Math.max(Math.abs(x),Math.abs(z))<498 && free(x,z)){
+      if(Math.max(Math.abs(x),Math.abs(z))<(atlas?131070:498) && free(x,z)){
         Object.assign(state,{x,z});return;
       }
     }
@@ -280,6 +411,7 @@ function select(m){
   if(m==='drive' && !lane){notice('No clear driving lane here');return}
   suspend();
   mode=stage.dataset.mode=m;
+  $('mapTools').hidden=!(atlas && m==='map');
   if(m==='drive')placeCar(lane);
   else{
     delete stage.dataset.speed;delete stage.dataset.travel;delete stage.dataset.chase;
@@ -312,6 +444,9 @@ function select(m){
 function spot(i){
   cursor=(i+points.length)%points.length;
   const {name:label,x,z,yaw,pitch,aerial}=points[cursor];
+  if(atlas&&!atlas.here(points[cursor])){
+    const index=cursor;relocate(points[index],()=>spot(index));return;
+  }
   if(mode==='drive'){
     const lane=physics.lane(x,z,yaw);
     if(lane){releaseInputs();placeCar(lane);refreshArea(true)}
@@ -336,10 +471,11 @@ function move(a,b,dy,dt){
     cfg.speed*(mode==='aerial'?5:1)*(fast?2:1)*dt;
   const c=Math.cos(state.yaw),d=Math.sin(state.yaw);
   const norm=Math.max(1,Math.hypot(a,b));
-  const steps=Math.max(1,Math.ceil(s/.45));
+  const steps=Math.max(1,Math.ceil(s/.45)),edge=atlas?131070:499;
   for(let i=0;i<steps;i++){
-    const x=clamp(state.x+(a*c+b*d)*s/norm/steps,-499,499);
-    const z=clamp(state.z+(b*c-a*d)*s/norm/steps,-499,499);
+    const x=clamp(state.x+(a*c+b*d)*s/norm/steps,-edge,edge);
+    const z=clamp(state.z+(b*c-a*d)*s/norm/steps,-edge,edge);
+    if(atlas && !atlas.contains(x,z))break;
     if(mode!=='street'||canWalk(x,state.z))state.x=x;
     if(mode!=='street'||canWalk(state.x,z))state.z=z;
   }
@@ -372,9 +508,9 @@ function drive(dt,a,b,brake){
   dirty=true;
 }
 function frame(now){
-  const dt=clamp((now-previous)/1000,0,.12);previous=now;
+  const elapsed=now-previous,dt=clamp(elapsed/1000,0,.12);previous=now;
   room?.tick(dt);
-  if(mode!=='map' && !$('about').open && !$('plan').open && !document.hidden){
+  if(!travelling && mode!=='map' && !$('about').open && !$('plan').open && !document.hidden){
     const key=(...codes)=>Number(codes.some(k=>keys.has(k)||(held.size && [...held.values()].includes(k))));
     let a=key('KeyD','ArrowRight')-key('KeyA','ArrowLeft');
     let b=key('KeyW','ArrowUp')-key('KeyS','ArrowDown');
@@ -386,7 +522,9 @@ function frame(now){
       if(walker.speed||walker.wave)dirty=true;
       walker.advance(state,dt);
     }
+    if(atlas && !atlas.here(state) && !atlas.pending && now>retryAfter)relocate(state);
     population.update(dt,player(),parked);
+    if(dirty||population.actors.length)trackFrame(elapsed);
     if((population.actors.length||room?.peers.size) && now-lastTrafficFrame>=32)dirty=true;
     if(dirty)lastTrafficFrame=now;
   }
@@ -399,7 +537,7 @@ function save(){
   const ctx=out.getContext('2d');
   ctx.drawImage(sky.canvas,0,0);
   if(mode!=='map')ctx.drawImage($('world'),0,0,out.width,out.height);
-  const font=Math.max(11,Math.round(out.width/115)),credit='© OpenStreetMap contributors · ODbL · openstreetmap.org/copyright';
+  const font=Math.max(11,Math.round(out.width/115)),credit='© OpenStreetMap contributors · ODbL · openstreetmap.org/copyright'+(atlas?.meta.supplemental?' · Microsoft footprints · CDLA 2.0':'');
   ctx.font=font+'px sans-serif';
   const width=ctx.measureText(credit).width+14;
   ctx.fillStyle='#0a162dcc';ctx.fillRect(out.width-width,out.height-font-10,width,font+10);
@@ -445,10 +583,22 @@ function controls(){
   $('radar').onclick=()=>select('map');
   $('prev').onclick=()=>spot(cursor-1);$('next').onclick=()=>spot(cursor+1);
   $('photo').onclick=save;
-  $('help').onclick=()=>{suspend();$('about').showModal()};
+  $('quality').value=stage.dataset.quality=quality;
+  $('quality').onchange=e=>{
+    stage.dataset.quality=quality=e.target.value;
+    renderScale=quality==='eco'?.7:1;
+    frameCount=frameSum=0;size();
+    try{localStorage.setItem('webrealm.graphics',quality)}catch{}
+  };
+  $('help').onclick=()=>{
+    suspend();
+    $('metrics').textContent=mesh?[mesh.canvas.width+' × '+mesh.canvas.height,
+      average?Math.round(average)+' ms / frame':'Sampling',Math.round(mesh.submitted/1000)+'k static triangles'].join(' · '):'2D map';
+    $('about').showModal();
+  };
   $('close').onclick=()=>$('about').close();
   window.addEventListener('keydown',e=>{
-    if(e.altKey||e.metaKey||e.ctrlKey||$('about').open||$('plan').open||e.repeat)return;
+    if(travelling||e.altKey||e.metaKey||e.ctrlKey||$('about').open||$('plan').open||e.repeat)return;
     if(e.code==='KeyH'){releaseInputs();stage.classList.toggle('clean')}
     if(e.code==='Escape')stage.classList.remove('clean');
     if(e.code==='KeyM' && room){$('help').click();return}
@@ -465,12 +615,21 @@ function controls(){
   window.addEventListener('blur',suspend);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend()});
   stage.addEventListener('pointerdown',e=>{
-    if(e.target.closest('a,button,dialog,header')||!ready)return;
+    if(e.target.closest('a,button,dialog,header,select,#mapTools')||!ready)return;
     if(stage.classList.contains('clean')&&e.pointerType==='touch'){stage.classList.remove('clean');return}
     const x=e.clientX,y=e.clientY;
     if(mode==='map'){
       const u=(x-state.mapLeft)/mapSize,v=(y-state.mapTop)/mapSize;
       if(mesh && !lost && u>=0&&u<=1&&v>=0&&v<=1){
+        if(atlas){
+          if(y<state.mapClip[0]||y>state.mapClip[1])return;
+          const pin=mapPins.find(p=>Math.hypot(x-p.x,y-p.y)<16);
+          if(pin){goTo(pin.i);return}
+          const [mx,mz,span]=frameMap;
+          const p={x:mx+(u-.5)*span,z:mz+(.5-v)*span};
+          relocate(p,()=>{select('aerial');Object.assign(state,p,{pitch:-1.36});move(0,0,0,0);refreshArea(true)});
+          return;
+        }
         const pin=points.findIndex(p=>Math.hypot((u-.5-p.x/1000)*mapSize,(v-.5+p.z/1000)*mapSize)<15);
         if(pin>=0){select('street');spot(pin);return}
         select('aerial');Object.assign(state,{x:(u-.5)*1000,z:(.5-v)*1000,pitch:-1.46});move(0,0,0,0);refreshArea(true);
@@ -500,19 +659,31 @@ function controls(){
   window.addEventListener('resize',size);
 }
 try{
-  const [config,bin]=await Promise.all([fetch('/scene.json'),fetch('/district.wr')]);
-  cfg=await config.json();city=decodeDistrict(await bin.arrayBuffer());
+  cfg=await (await fetch('/scene.json')).json();
+  city=cfg.city.tiles?[]:decodeDistrict(await (await fetch('/district.wr')).arrayBuffer());
   const meta=cfg.city;
   const blocks=city.filter(f=>f.kind===1);
   obstacles=city.filter(f=>f.kind===1 || f.kind===6);
   roads=city.filter(f=>[2,3,4].includes(f.kind));
   points=cfg.views??[{name:cfg.name,x:cfg.x,z:cfg.z,yaw:0,pitch:.048,aerial:0}];
   document.title=cfg.name+' · WebRealm Terra';$('title').textContent=cfg.name;
-  $('facts').textContent=meta.buildings+' building features across 1 km². '+meta.heightTags+' have mapped heights, '+meta.floorTags+' use mapped floor counts and '+meta.estimated+' use estimates. Façades and street furniture are procedural.';
+  $('facts').textContent=meta.buildings.toLocaleString('en-US')+' building features across '+Math.round(meta.areaM2/1e6).toLocaleString('en-US')+' km². '+meta.heightTags+' have mapped heights, '+meta.floorTags+' use mapped floor counts and '+meta.estimated+' use estimates. Façades and street furniture are procedural.';
+  try{
+    const saved=localStorage.getItem('webrealm.graphics');
+    if(['high','eco','auto'].includes(saved))quality=saved;
+  }catch{}
+  renderScale=quality==='eco'?.7:1;
   compact=touch||innerWidth<740;
   map=mapTexture(city);
   networks=[new Network(city),new Network(city,true)];
   try{mesh=new Mesh($('world'),{stencil:true})}catch(e){console.warn(e.message)}
+  if(meta.tiles){
+    points=[...points,...meta.districts.map(p=>({...p,pitch:.056,aerial:p.yaw}))];
+    atlas=new Atlas(meta,mesh,compact);
+    if(mesh){mesh.begin(cam);mesh.retain()}
+    await Promise.all([atlas.ready,atlas.move(points[0])]);
+    localScene();atlasControls();
+  }
   size();controls();
   const canDrive=roads.some(f=>f.kind<=3 && f.size>=2.5);
   $('drive').disabled=!mesh||!canDrive;
@@ -520,8 +691,10 @@ try{
   $('walkHelp').hidden=!cfg.walker;
   if(mesh){
     mesh.begin(cam);
-    fixtures=streets(mesh,city,blocks,compact,benches);
-    physics=new DistrictPhysics(city,[...fixtures,...benches]);
+    if(!atlas){
+      fixtures=streets(mesh,city,blocks,compact,benches);
+      physics=new DistrictPhysics(city,[...fixtures,...benches]);
+    }
     physics.mainRoads=networks[0].mainRoads();
     population=new Traffic(...networks,physics,cfg.traffic,compact);
     physics.movingHit=(...args)=>population.movingHit(...args);
@@ -535,9 +708,11 @@ try{
     plate=plateTexture(mesh);
     stage.dataset.trees=fixtures.filter(p=>p.h>0).length;
     stage.dataset.lamps=fixtures.filter(p=>!p.h).length;
-    buildings(mesh,blocks);
-    stage.dataset.triangles=mesh.used/33;
-    mesh.retain();
+    if(!atlas){
+      buildings(mesh,blocks,compact);
+      stage.dataset.triangles=mesh.used/33;
+      mesh.retain(true);
+    }
     $('world').addEventListener('webglcontextlost',()=>{
       lost=true;$('drive').disabled=$('street').disabled=$('aerial').disabled=true;select('map');
     });
@@ -545,8 +720,9 @@ try{
       lost=false;$('drive').disabled=!canDrive;$('street').disabled=$('aerial').disabled=false;select('aerial');
     });
   } else {$('street').disabled=$('aerial').disabled=true}
-  planner=new Navigator({networks,points,map,state,mode:()=>mode,select,suspend,notice,
+  planner=new Navigator({networks,points,map,state,atlas,mode:()=>mode,select,suspend,notice,
     redraw:()=>{dirty=true}});
+  if(atlas)Object.assign(state,{x:points[0].x,z:points[0].z});
   select('street');spot(0);
   if(cfg.vehicle?.start&&!$('drive').disabled)select('drive');
   ready=true;refreshArea(true);setupRoom();

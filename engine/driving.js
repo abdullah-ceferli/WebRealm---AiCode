@@ -4,7 +4,7 @@ const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 const turn=a=>Math.atan2(Math.sin(a),Math.cos(a));
 const approach=(x,y,d)=>x+clamp(y-x,-d,d);
 const cell=n=>Math.floor(n/16);
-const key=(x,z)=>x*256+z;
+const key=(x,z)=>x*32768+z;
 
 // Segment versus oriented rectangle. Test separation along the box axes and
 // the segment normal. Even-odd fill handles courtyards and disjoint rings.
@@ -68,6 +68,7 @@ export class DistrictPhysics {
         if(u*u+v*v<=f.radius*f.radius)return f.label;
       }else{
         if((camera && f.kind===6) || x+ex<f.minX || z+ez<f.minZ || x-ex>f.maxX || z-ez>f.maxZ)continue;
+        if(f.kind===6 && this.bridge?.(x,z,0))continue;
         if(hitsPolygon(f,x,z,c,s,w,l))return f.kind===6?'Waterfront':'Building';
       }
     }

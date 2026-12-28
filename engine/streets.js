@@ -52,17 +52,18 @@ export function nearest(roads,x,z){
   return {label:best<85?label:'Bakı',yaw};
 }
 
-export function mapTexture(city,detailed=false){
+export function mapTexture(city,detailed=false,x=0,z=0,span=1000,ground=false){
   const c=canvas(1024);
-  c.setTransform(1.024,0,0,-1.024,512,512);
-  c.fillStyle='#e9dfc9';c.fillRect(-500,-500,1000,1000);
+  const k=1024/span;
+  c.setTransform(k,0,0,-k,512-k*x,512+k*z);
+  c.fillStyle=ground?'#cfc5b1':'#e9dfc9';c.fillRect(x-span/2,z-span/2,span,span);
   for(const f of city){
     if(f.kind===5)fill(c,f.paths,'#96ba85');
     if(f.kind===6)fill(c,f.paths,'#73b5c2');
     if(f.kind===1)fill(c,f.paths,detailed?'#bdae98':'#b9ac93');
   }
   for(const f of city){
-    if(f.kind===2||f.kind===3)line(c,f.paths,'#fffff3',f.size+1);
+    if(f.kind===2||f.kind===3)line(c,f.paths,ground?'#555457':'#fffff3',f.size+1);
     if(f.kind===4)line(c,f.paths,'#f5eada',f.size);
   }
   return c.canvas;
@@ -164,35 +165,40 @@ function lamp(g,x,z){
   g.box(x,6.46,z,.092,.28,.092,col);
 }
 
-export function streets(mesh,city,blocks,compact,benches=[]){
+export function streets(mesh,city,blocks,compact,benches=[],tile=null){
+  const x0=tile?.x??0,z0=tile?.z??0,span=tile?.span??1000,half=span/2;
+  const owns=(x,z)=>x>=x0-half && z>=z0-half && x<x0+half && z<z0+half;
+  const surfaces=city.filter(f=>f.kind===6);
   const crowns=[new Geometry(),new Geometry()],props=new Geometry(),r=random(9348);
   const parks=city.filter(f=>f.kind===5),roads=city.filter(f=>f.kind===2||f.kind===3);
   const max=mesh.gl.getParameter(mesh.gl.MAX_TEXTURE_SIZE);
-  const size=Math.min(max,compact?2048:4096);
-  const c=canvas(size),scale=size/1000;
-  c.setTransform(scale,0,0,scale,size/2,size/2);
-  c.fillStyle='#cfc5b1';c.fillRect(-500,-500,1000,1000);
+  const size=Math.min(max,tile?(compact?512:1024):compact?2048:4096);
+  const c=canvas(size),scale=size/span;
+  c.setTransform(scale,0,0,scale,size/2-x0*scale,size/2-z0*scale);
+  c.fillStyle='#cfc5b1';c.fillRect(x0-half,z0-half,span,span);
   c.lineJoin='round';c.lineCap='round';
   // Paving joints and weathered parks.
   c.strokeStyle='#77675242';c.lineWidth=.115;c.beginPath();
-  for(let n=-500;n<500;n+=1.5){
-    c.moveTo(n,-500);c.lineTo(n,500);c.moveTo(-500,n);c.lineTo(500,n);
+  for(let n=-half;n<half;n+=1.5){
+    c.moveTo(x0+n,z0-half);c.lineTo(x0+n,z0+half);
+    c.moveTo(x0-half,z0+n);c.lineTo(x0+half,z0+n);
   }
   c.stroke();
   for(const f of city){
     if(f.kind===5)fill(c,f.paths,'#7d9c54');
     if(f.kind===6){
-      const water=c.createLinearGradient(310,-492,465,-350);
+      const water=c.createLinearGradient(f.minX,f.minZ,f.maxX,f.maxZ);
       water.addColorStop(0,'#357b98');water.addColorStop(.55,'#53989d');water.addColorStop(1,'#387995');
       fill(c,f.paths,water);
       c.save();trace(c,f.paths,true);c.clip();
       const ripple=random(2481);
-      for(let i=0;i<7800;i++){
+      const ripples=Math.min(7800,(f.maxX-f.minX)*(f.maxZ-f.minZ)*.16);
+      for(let i=0;i<ripples;i++){
         c.fillStyle=i%4?'#d3fffb36':'#16587350';
-        c.fillRect(285+ripple()*215,-500+ripple()*202,.45+ripple()*4.3,.17+ripple()*.19);
+        c.fillRect(f.minX+ripple()*(f.maxX-f.minX),f.minZ+ripple()*(f.maxZ-f.minZ),.45+ripple()*4.3,.17+ripple()*.19);
       }
       c.restore();
-      line(c,f.paths,'#ddd7c2',1.2);
+      if(!tile)line(c,f.paths,'#ddd7c2',1.2);
     }
     if(f.kind===7)fill(c,f.paths,'#ded0b3');
   }
@@ -211,7 +217,7 @@ export function streets(mesh,city,blocks,compact,benches=[]){
     const u=b-width/2,v=b+width/2;
     paint.quad(pt(start,u,y),pt(end,u,y),pt(end,v,y),pt(start,v,y),shade);
   };
-  const blocked=(x,z)=>Math.max(Math.abs(x),Math.abs(z))>498||inRoad(x,z,.62)||blocks.some(b=>inside(b,x,z))||
+  const blocked=(x,z)=>!owns(x,z)||(!tile&&Math.max(Math.abs(x),Math.abs(z))>498)||surfaces.some(f=>inside(f,x,z))||inRoad(x,z,.62)||blocks.some(b=>inside(b,x,z))||
     occupied.some(t=>Math.abs(t.x-x)<2.4&&Math.abs(t.z-z)<2.4);
   const tree=(x,z,h)=>{
     if(blocked(x,z))return;
@@ -275,12 +281,13 @@ export function streets(mesh,city,blocks,compact,benches=[]){
     const width=f.size/2;
     sections(f,(at,len,dx,dz)=>{
       if(len<2)return;
+      const [mx,,mz]=at(len*.5,0),paintHere=owns(mx,mz);
       // True metre-wide strokes keep paint independent of the 1 km ground atlas.
       const free=(s,b,margin=.25)=>{
         const [x,,z]=at(s,b);
         return !inRoad(x,z,margin,f,true);
       };
-      if(f.kind===2 || f.flags&2){
+      if(paintHere && (f.kind===2 || f.flags&2)){
         for(let i=1;i<f.count;i++){
           const b=i*f.size/f.count-width;
           for(let s=.5;s<len-.4;s+=7.1){
@@ -290,7 +297,7 @@ export function streets(mesh,city,blocks,compact,benches=[]){
         }
       }
       if(f.kind!==2)return;
-      for(const side of [-1,1]){
+      if(paintHere)for(const side of [-1,1]){
         const b=width*side,out=(width+.28)*side;
         for(let s=0;s<len;s+=1.65){
           const end=Math.min(s+1.62,len),mid=(s+end)*.5;
@@ -335,14 +342,14 @@ export function streets(mesh,city,blocks,compact,benches=[]){
     sections(f,(at,len)=>{
       for(let s=0;s<len;s+=1.05){
         const [x,,z]=at(s+.25,0);
-        if(inRoad(x,z,.15,null,true))strip(at,s,Math.min(s+.54,len),0,Math.max(2.8,f.size),0xf2eedc,.046);
+        if(owns(x,z)&&inRoad(x,z,.15,null,true))strip(at,s,Math.min(s+.54,len),0,Math.max(2.8,f.size),0xf2eedc,.046);
       }
     });
   }
   // Paint the union of projected silhouettes once so overlapping shadows
   // don't darken the same intersection multiple times.
   const mask=canvas(size);
-  mask.setTransform(scale,0,0,scale,size/2,size/2);
+  mask.setTransform(scale,0,0,scale,size/2-x0*scale,size/2-z0*scale);
   for(const f of blocks){
     const dx=-f.size*sun[0],dz=-f.size*sun[2];
     fill(mask,f.paths,'#18253b',dx,dz);
@@ -364,13 +371,13 @@ export function streets(mesh,city,blocks,compact,benches=[]){
   c.resetTransform();c.globalAlpha=.47;c.drawImage(mask.canvas,0,0);c.globalAlpha=1;
   mask.canvas.width=1;
   const base=mesh.texture(c.canvas,{repeat:true,anisotropy:8});
-  base.detail=mesh.texture(asphalt(),{repeat:true});
+  base.detail=mesh.sharedTexture("asphalt",asphalt,{repeat:true});
   mesh.material({map:base,lit:false});
-  mesh.quad([-500,0,-500],[500,0,-500],[500,0,500],[-500,0,500],0xffffff);
+  mesh.quad([x0-half,0,z0-half],[x0+half,0,z0-half],[x0+half,0,z0+half],[x0-half,0,z0+half],0xffffff);
   mesh.material({lit:false});mesh.append(paint.pack());
   mesh.material();mesh.append(stone.pack());mesh.append(props.pack());
   crowns.forEach((trees,i)=>{
-    mesh.material({map:mesh.texture(foliage(i,compact),{repeat:true,anisotropy:4}),lit:false});
+    mesh.material({map:mesh.sharedTexture("tree"+i,()=>foliage(i,compact),{repeat:true,anisotropy:4}),lit:false});
     mesh.append(trees.pack());
   });
   for(const [name,group] of plates){

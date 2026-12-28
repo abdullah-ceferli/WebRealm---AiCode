@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {DistrictPhysics,Car} from '../engine/driving.js';
-import {Network,directions} from '../engine/navigation.js';
+import {CityGraph} from '../engine/graph.js';
+import {Network,directions,decodeDistrict} from '../engine/navigation.js';
 import {Traffic,overlaps,targetSpeed} from '../engine/traffic.js';
 import {Walker,dismount,touchesCar} from '../engine/foot.js';
 import {approach} from '../engine/room.js';
@@ -93,4 +94,32 @@ test('peer interpolation wraps at the seam and snaps on teleports',()=>{
   assert.ok(p.x>0 && p.x<5 && Math.abs(p.yaw)>3);
   approach(p,{...q,x:100},.05);
   assert.equal(p.x,100);
+});
+
+test('atlas graph respects car directions and reuses the right mode',()=>{
+  // A -> B -> C -> A. The reverse of A -> B is also open to pedestrians.
+  const both=3<<30,walk=2<<30;
+  const a=pt(380,0),b=pt(390,0);
+  const data=new Int32Array([0x31475257,3,4,
+    3800,0,0,3900,0,1,3900,100,3,
+    both|1,both|2,walk|0,both|0]);
+  const graph=new CityGraph(data.buffer,a);
+  assert.equal(graph.route(a,b,false).metres,10);
+  assert.equal(graph.route(b,a,false).points.length,3);
+  assert.equal(graph.route(b,a,true).metres,10);
+  assert.equal(graph.route(b,a,false).points.length,3);
+  assert.equal(graph.route(a,pt(48000,0),false),null);
+  assert.throws(()=>new CityGraph(data.buffer.slice(0,-4),a));
+});
+
+test('city tiles preserve signed decimetres outside the pilot',()=>{
+  const tile=Buffer.alloc(54);
+  tile.write('WRT1');tile.writeUInt32LE(384,4);
+  tile.writeInt32LE(-108,8);tile.writeInt32LE(27,12);tile.writeUInt32LE(1,16);
+  tile.set([2,0,2,1,70,0,0,0],20);
+  tile.writeUInt32LE(179,32);tile.writeUInt16LE(2,36);
+  for(const [i,n] of [-414701,106503,-414605,106503].entries())tile.writeInt32LE(n,38+4*i);
+  const [road]=decodeDistrict(tile.buffer.slice(tile.byteOffset,tile.byteOffset+tile.length));
+  assert.equal(road.record,179);
+  assert.deepEqual(road.paths,[[[-41470.1,10650.3],[-41460.5,10650.3]]]);
 });

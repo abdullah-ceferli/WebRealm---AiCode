@@ -194,3 +194,16 @@ dialog button:hover{background:#ffe5c2}
 
 @media(min-width:741px) and (max-width:835px){.brand small{letter-spacing:.65px}.brand{padding-inline:9px}.actions{gap:5px}}
 @media(max-width:520px){#notice{white-space:normal;width:max-content;max-width:90vw;text-align:center}}
+
+.graphics{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#quality{background:#0a1a26;color:white;border:1px solid #638095;border-radius:9px;font:inherit;padding:9px;min-height:44px}
+#metrics{display:block;font-size:12px;color:#a9d9d4;margin:7px 0}
+
+#mapTools{position:absolute;display:flex;align-items:center;bottom:calc(var(--bottom) + 11px);left:50%;transform:translateX(-50%);padding:5px;gap:6px}
+#jump{min-height:44px;color:white;background:#19374a;border:0;border-radius:8px;font:inherit;width:min(51vw,280px);padding-inline:9px}
+#zoomMap{background:#ffc581;color:#172738;font-weight:700;padding-inline:14px;white-space:nowrap}
+#mapTools:not([hidden])~#position,.clean #mapTools,#mapTools:not([hidden])~#guide{display:none}
+[data-mode=map] #guidance{display:none}
+#area{letter-spacing:1.2px}
+@media(max-width:415px){#area{font-size:9px;letter-spacing:.45px}}
+@media(max-height:510px){#mapTools{bottom:19px}}

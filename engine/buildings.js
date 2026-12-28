@@ -198,7 +198,7 @@ function tower(mesh,f){
   roofMesh(g,f.paths,height-.6,0x9c8362);
   mesh.append(g.pack());
 }
-export function buildings(mesh,list){
+export function buildings(mesh,list,light=false){
   const walls=Array.from({length:4},()=>new Geometry()),top=new Geometry(),trim=new Geometry();
   for(const f of list){
     if(f.id===299418016 && f.name==='Qız Qalası'){tower(mesh,f);continue}
@@ -242,6 +242,8 @@ export function buildings(mesh,list){
         };
         if(ground)cover(3,0,1,Math.max(1,Math.round(len/5.5)),0xffffff);
         if(floors>ground)cover(model,ground,floors,columns,hi);
+        if(light===2 && (floors<=2 || len<10 || h>35))continue;
+        if(light && (len<7 || h>45 || floors<2))continue;
         ledge(h+.10,modern?.17:.32,modern?0xd7dedb:0xe8d8bd);
         band(trim,h-.50,h-.29,.06,0xa49277);
         if(!modern && len>6){
@@ -261,14 +263,14 @@ export function buildings(mesh,list){
         }
         if(!modern && !idx && len>6 && floors>=2 && r()>.24){
           const w=len/columns;
-          for(let l=1;l<Math.min(floors,5);l++){
+          for(let l=1;l<Math.min(floors,light?3:5);l++){
             const y=(l+.12)*fh;
             for(let j=0;j<Math.min(columns,16);j+=3){
               const a=(j+.16)*w,b=(j+.84)*w;
               ledge(y,.85,0xdbc7a5,a,b,.15);
               band(trim,y+.78,y+.86,.84,0x383534,a,b);
               band(trim,y+.14,y+.19,.84,0x444041,a,b);
-              for(let k=0;k<=6;k++){
+              for(let k=0;k<=6;k+=light?2:1){
                 const u=mix(a,b,k/6);
                 band(trim,y,y+.82,.84,0x383635,u,u+.047);
               }
@@ -290,8 +292,8 @@ export function buildings(mesh,list){
     }
   }
   for(const [i,group] of walls.entries()){
-    mesh.material({map:mesh.texture(facade(i),{repeat:true,anisotropy:4})});mesh.append(group.pack());
+    mesh.material({map:mesh.sharedTexture("wall"+i,()=>facade(i),{repeat:true,anisotropy:4})});mesh.append(group.pack());
   }
-  mesh.material({map:mesh.texture(roof(),{repeat:true})});mesh.append(top.pack());
+  mesh.material({map:mesh.sharedTexture("roof",()=>roof(),{repeat:true})});mesh.append(top.pack());
   mesh.material();mesh.append(trim.pack());
 }

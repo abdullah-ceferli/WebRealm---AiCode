@@ -40,8 +40,8 @@ fn expand(source: &str) -> Result<(String, Vec<usize>)> {
             if line != "import webrealm" {
                 return Err(error("Expected import webrealm").into());
             }
-            original.extend([i + 1, i + 1]);
-            lines.push("new wrscene object\nnew wrpoints array".to_owned());
+            original.extend([i + 1; 3]);
+            lines.push("new wrscene object\nnew wrpoints array\nnew wrviews array".to_owned());
             continue;
         }
         if started {
@@ -81,6 +81,10 @@ fn expand(source: &str) -> Result<(String, Vec<usize>)> {
             ["controls", mode @ ("keyboard" | "mobile")] => {
                 format!("put wrscene \"controls\" \"{mode}\"")
             }
+            ["view", x, z, yaw, pitch, aerial, _, ..] => format!(
+                "new wrview{i} object\nput wrview{i} \"x\" {x}\nput wrview{i} \"z\" {z}\nput wrview{i} \"yaw\" {yaw}\nput wrview{i} \"pitch\" {pitch}\nput wrview{i} \"aerial\" {aerial}\nput wrview{i} \"name\" {}\npush wrviews wrview{i}\nput wrscene \"views\" wrviews",
+                tail(6)
+            ),
             ["waypoint", x, z, _, ..] => format!(
                 "new wrpoint{i} object\nput wrpoint{i} \"x\" {x}\nput wrpoint{i} \"z\" {z}\nput wrpoint{i} \"name\" {}\npush wrpoints wrpoint{i}",
                 tail(3)
@@ -91,7 +95,7 @@ fn expand(source: &str) -> Result<(String, Vec<usize>)> {
             }
             [
                 "world" | "player" | "sun" | "terrain" | "camera" | "controls" | "waypoint"
-                | "game" | "import" | "return",
+                | "view" | "game" | "import" | "return",
                 ..,
             ] => return Err(error("Invalid WebRealm command or arguments").into()),
             _ => line.to_owned(),
@@ -125,9 +129,13 @@ fn scene(source: &str) -> Result<Value> {
             None => format!("main.ai: {e}"),
         }
     })?;
-    let mut cfg = program
+    let cfg = program
         .run_json("{}")
         .map_err(|e| format!("main.ai: {e}"))?;
+    validate(cfg)
+}
+
+fn validate(mut cfg: Value) -> Result<Value> {
     if !label(&cfg["name"]) {
         return Err("main.ai: world create needs a title of 1–40 characters".into());
     }
@@ -186,10 +194,32 @@ fn scene(source: &str) -> Result<Value> {
     if !inside(&cfg) {
         return Err("main.ai: player spawn outside terrain".into());
     }
+    if cfg.get("points").is_none() {
+        cfg["points"] = json!([]);
+    }
+    if let Some(views) = cfg.get("views") {
+        let angle = |v: &Value, limit: f64| v.as_f64().is_some_and(|a| a.abs() <= limit);
+        if !views.as_array().is_some_and(|vs| {
+            (1..=64).contains(&vs.len())
+                && vs.iter().all(|v| {
+                    label(&v["name"])
+                        && angle(&v["x"], 498.)
+                        && angle(&v["z"], 498.)
+                        && angle(&v["yaw"], std::f64::consts::TAU)
+                        && angle(&v["pitch"], 1.4)
+                        && angle(&v["aerial"], std::f64::consts::TAU)
+                })
+        }) {
+            return Err("Expected 1–64 named city views with valid coordinates and angles".into());
+        }
+    }
     if !cfg["points"].as_array().is_some_and(|points| {
         points.len() <= 64 && points.iter().all(|p| inside(p) && label(&p["name"]))
     }) {
         return Err("main.ai: use up to 64 named waypoints inside the terrain".into());
+    }
+    if cfg.get("city").is_some() {
+        return Err("Reserved scene property".into());
     }
     Ok(cfg)
 }
@@ -214,15 +244,48 @@ pub struct World {
 
 impl World {
     pub fn compile(source: &[u8], root: Option<&Path>) -> Result<Self> {
-        let mut config = scene(std::str::from_utf8(source)?)?;
+        Self::with_map(source, root, None)
+    }
+    pub fn with_map(source: &[u8], root: Option<&Path>, embedded: Option<Bytes>) -> Result<Self> {
+        Self::resolve(scene(std::str::from_utf8(source)?)?, root, embedded)
+    }
+    pub fn from_project(config: Value, maps: &Path) -> Result<Self> {
+        let world = Self::resolve(validate(config)?, Some(maps), None)?;
+        if world.config.get("city").is_none() {
+            return Err("Expected a WRC1 district in maps/".into());
+        }
+        Ok(world)
+    }
+    fn resolve(mut config: Value, root: Option<&Path>, embedded: Option<Bytes>) -> Result<Self> {
         let map = if let Some(name) = config.get("map") {
             let name = name
                 .as_str()
                 .filter(|n| map_name(n))
                 .ok_or("main.ai: world load needs a simple local filename like ridge.wr")?
                 .to_owned();
-            let path = root.ok_or("Missing map directory")?.join(&name);
-            let data = read_file(&path, HEADER + 2 * ((MAX_SIZE / STEP + 1) as usize).pow(2))?;
+            let data = if let Some(map) = embedded {
+                map
+            } else {
+                let path = root.ok_or("Missing map directory")?.join(&name);
+                read_file(&path, HEADER + 2 * ((MAX_SIZE / STEP + 1) as usize).pow(2))?
+            };
+            if data.starts_with(b"WRC1") {
+                config["city"] = crate::terra::inspect(&data)?;
+                config["size"] = json!(1000);
+                if ["x", "z"]
+                    .iter()
+                    .any(|k| config[*k].as_f64().unwrap().abs() > 498.)
+                {
+                    return Err("main.ai: player outside the city".into());
+                }
+                return Ok(Self {
+                    config,
+                    map: Some((name, data)),
+                    size: 1000,
+                    seed: 0,
+                    relief: 0.,
+                });
+            }
             if data.len() < HEADER || &data[..4] != b"WRH1" {
                 return Err("Invalid .wr heightmap header".into());
             }
@@ -272,6 +335,9 @@ impl World {
     }
 
     pub fn bake(&self) -> Vec<u8> {
+        if let Some((_, data)) = &self.map {
+            return data.to_vec();
+        }
         let mut data = Vec::with_capacity(HEADER + 2 * ((self.size / STEP + 1) as usize).pow(2));
         data.extend(b"WRH1");
         data.extend(self.size.to_le_bytes());
@@ -287,6 +353,19 @@ impl World {
     }
 
     pub fn asset(&self, path: &str) -> Option<Bytes> {
+        if self.config.get("city").is_some() {
+            return Some(match path {
+                "/index.html" => Bytes::from_static(include_bytes!("../engine/city.html")),
+                "/city.js" => Bytes::from_static(include_bytes!("../engine/city.js")),
+                "/city.css" => Bytes::from_static(include_bytes!("../engine/city.css")),
+                "/buildings.js" => Bytes::from_static(include_bytes!("../engine/buildings.js")),
+                "/roadspace.js" => Bytes::from_static(include_bytes!("../engine/roadspace.js")),
+                "/streets.js" => Bytes::from_static(include_bytes!("../engine/streets.js")),
+                "/scene.json" => Bytes::from(self.config.to_string()),
+                "/district.wr" => self.map.as_ref()?.1.clone(),
+                _ => return None,
+            });
+        }
         Some(match path {
             "/index.html" => Bytes::from_static(include_bytes!("../engine/world.html")),
             "/world.css" => Bytes::from_static(include_bytes!("../engine/world.css")),

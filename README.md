@@ -1,10 +1,10 @@
 # WebRealm
 
-Build HTML apps and playable 2D or 3D browser games with [AICode](https://github.com/abdullah-ceferli/AiCode). One Rust executable includes the server, AICode 2.0 runtime, browser module and three editable starters.
+Build HTML apps and playable 2D or 3D browser games with [AICode](https://github.com/abdullah-ceferli/AiCode). One Rust executable includes the server, AICode 2.0 runtime, browser module and four editable starters.
 
 [Release history and roadmap through v1.0](WebRealm%20Updates.html) · Download the HTML file and open it locally for the interactive version.
 
-![Aster Ridge in WebRealm v0.3](docs/ridge.webp)
+![Neftçilər prospekti in WebRealm Terra](docs/baku.webp)
 
 ## Install from GitHub
 
@@ -20,7 +20,61 @@ From a clone, use `cargo install --locked --path . --bin WebRealm`. Make sure Ca
 
 Open the printed URL, usually <http://127.0.0.1:8080/>. Press Ctrl+C to stop. For a free port use `WebRealm demo --port 0`.
 
+## Walk through central Bakı
+
+```sh
+WebRealm demo --template baku
+WebRealm terra generate baku --size 1km --out my-baku
+WebRealm check my-baku
+WebRealm dev my-baku
+```
+
+Run the first command for an instant preview. Stop it with Ctrl+C before running the remaining commands. `WebRealm new my-baku --template baku` creates the same standalone starter. Its [main.ai](engine/baku.ai) sets the map, player, sunlight and eight viewpoints. A `view X Z YAW PITCH AERIAL_YAW "Name"` line uses metres east and north of the centre and angles in radians. The first view is the starting point.
+
+Use WASD or arrow keys to move, drag to look, choose Aerial and use Q/E or the wheel for height. The map has numbered jump points. Use the arrows by the place name to switch viewpoints. Press R to reset, H to hide controls or F to save a PNG. On touchscreens drag on the left to move and on the right to look. A 2D map remains available without WebGL.
+
+Terra builds a local 1 km² district from [OpenStreetMap data and attribution](data/README.md). The snapshot contains 598 building features, 198 roads, 429 paths, crossings and plazas, 16 green areas and a section of the waterfront. Five buildings have height tags and 252 have usable level counts. The remaining 341 use estimated heights. The [Maiden Tower](https://www.icherisheher.gov.az/en/activity/historical-reference) has a custom exterior. Street signs, balconies, shop windows and foliage are procedural. This is an approximate exterior model with a finite boundary.
+
+To use your own local Overpass JSON export with `out geom`, run the command below with its centre coordinates. Supply closed polygon ways and closed outer and inner rings for relations. The input limit is 16 MiB. The converter clips to a 1,000 m square. Review the map credits for your source before distribution.
+
+```sh
+WebRealm terra import data/baku.osm.json --center 40.3702,49.8367 --out district
+```
+
+The binary `WRC1` district stores local decimetre coordinates, ring boundaries, UTF-8 labels, map identifiers, feature kinds, dimensions and height provenance. The host checks counts, lengths and coordinates before publishing the scene. The renderer builds a static mesh once per load. Street paint and kerbs use separate geometry. The tree and lamp placement checks all nearby road and path segments.
+
+## Use the installed AICode framework
+
+For a multi-file game, keep `src/`, `maps/` and any tools or photos in separate directories. AICode 2.0 installs the [WebRealm package](framework) under `src/aicode-packages/`. WebRealm reads the locked copy and runs `src/main.ai` with the embedded AICode VM. No separate JavaScript or Rust renderer belongs in the game. This setup currently supports a single direct `webrealm` dependency without transitive packages.
+
+The following PowerShell example assumes sibling `AiCode` and `WebRealm---AiCode` checkouts and a new `CityGame` folder. Run it from their common parent.
+
+```powershell
+WebRealm new CityGame\maps --template baku
+New-Item -ItemType Directory CityGame\src
+.\AiCode\aicode.exe init CityGame\src
+.\AiCode\aicode.exe add CityGame\src webrealm=../../WebRealm---AiCode/framework
+```
+
+Keep `maps/baku.wr` and `maps/MAP-CREDITS.md`. Only the new `src/main.ai` runs in this layout. Save the following example there.
+
+```text
+new tour array
+push tour call webrealm.view "Neftçilər prospekti" 202.0 -300.0 0.925 0.048 0.925
+set pilot call webrealm.player 2.2 8.0 "both"
+return call webrealm.city "Bakı" "baku.wr" tour pilot 0.92
+```
+
+```powershell
+.\AiCode\aicode.exe --locked check CityGame\src
+WebRealm dev CityGame
+```
+
+Keep `aicode.json`, `aicode.lock` and the installed snapshot together. After editing shared `framework/*.ai`, run `.\AiCode\aicode.exe update CityGame\src webrealm`. Rebuild the central WebRealm executable for changes under `engine/` or `src/` in this repository. `WebRealm build CityGame` packages the selected map, game sources, pins, installed library and host for offline use.
+
 ## Fly a world from one AICode file
+
+![Aster Ridge in WebRealm v0.3](docs/ridge.webp)
 
 ```sh
 WebRealm demo --template world
@@ -28,7 +82,7 @@ WebRealm demo --template world
 
 The bundled **Aster Ridge** course has seven gates. Use **W** or **↑** to fly, **A/D** or **←/→** to turn, **S** to reverse, **C** to change camera, **P** to pause and **R** to reset. The glider follows the terrain automatically. Follow the gold diamond on the compass and pass within eight horizontal metres of each gate in order. Click the tile counter to see the cache, detail levels, eviction count and frame interval. Browsers without WebGL use a top-down Canvas map.
 
-On a phone, use `WebRealm demo --template world --lan` on a trusted network. Open the printed address and drag up to fly. Move sideways while holding your finger down to turn. The [Wi-Fi instructions](#play-on-a-phone-or-tablet) below apply to all three starters.
+On a phone, use `WebRealm demo --template world --lan` on a trusted network. Open the printed address and drag up to fly. Move sideways while holding your finger down to turn. The [Wi-Fi instructions](#play-on-a-phone-or-tablet) below apply to all four starters.
 
 ```sh
 WebRealm new valley --template world
@@ -55,7 +109,7 @@ waypoint 68 170 "The bluff"
 game start
 ```
 
-WebRealm expands these commands into AICode and runs the scene once per load with the embedded AICode 2.0 VM. Use the WebRealm command for this syntax. You can use normal AICode arithmetic, variables, conditions and loops to build the scene. Names starting with `wrscene`, `wrpoint` and `wrpoints` are reserved by the expansion. Keep `import webrealm` first and `game start` last. Use whole lines for comments.
+WebRealm expands these commands into AICode and runs the scene once per load with the embedded AICode 2.0 VM. Use the WebRealm command for this syntax. You can use normal AICode arithmetic, variables, conditions and loops to build the scene. Names starting with `wrscene`, `wrpoint` and `wrview` are reserved by the expansion. Keep `import webrealm` first and `game start` last. Use whole lines for comments.
 
 The engine supplies the HTML, graphics, inputs, flight behaviour and data transport. You only edit `main.ai`. The browser receives a generated scene description and requests nearby binary tiles. This starter supports scene setup and checkpoint routes. For custom per-frame logic, UI or HTTP handlers, use the existing game or web template. A project with a `public/` directory uses the original site format.
 
@@ -205,4 +259,4 @@ cargo build --release --locked
 node tests/browser.cjs
 ```
 
-The browser check uses Node 22+ and Chrome with a fresh test profile under `target/`. Set `WEBREALM_CHROME` to the Chrome executable when it is outside the standard Windows install path. The browser test checks rendered pixels, emulates phone touch and rotation in Chrome, exercises all three starters, checks binary terrain streaming and tile eviction and writes screenshots under `target/`. Physical Android and iOS device checks are separate.
+The browser check uses Node 22+ and Chrome with a fresh test profile under `target/`. Set `WEBREALM_CHROME` to the Chrome executable when it is outside the standard Windows install path. The browser test measures fixture clearance, checks the eight city viewpoints and photo export, checks rendered pixels, emulates phone touch and rotation in Chrome, exercises all four starters, checks binary terrain streaming and tile eviction and writes screenshots under `target/`. Physical Android and iOS device checks are separate.

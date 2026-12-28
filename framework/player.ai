@@ -1,0 +1,11 @@
+# Street camera height, metres per second and input scheme.
+float height float speed str controls
+assert ge height 1.7
+assert le height 10.0
+assert ge speed 1.0
+assert le speed 80.0
+new settings object
+put settings "y" height
+put settings "speed" speed
+put settings "controls" controls
+return settings

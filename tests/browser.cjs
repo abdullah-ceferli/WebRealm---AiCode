@@ -12,7 +12,8 @@ const url=child=>new Promise((resolve,reject)=>{
   child.once("exit",()=>reject(new Error("Server stopped")));
 });
 const ridge=spawn(cli,["demo","--template","world","--port","0"]);
-const urls=Promise.all([url(game),url(hello),url(ridge)]);
+const district=spawn(cli,["demo","--template","baku","--port","0"]);
+const urls=Promise.all([url(game),url(hello),url(ridge),url(district)]);
 let ws,n=0,queue=new Map(),sid,errors=[];
 const send=(method,params={},sessionId=sid)=>new Promise((resolve,reject)=>{
   let id=++n;
@@ -38,11 +39,11 @@ const size=async(width,height)=>{
   await sleep(300);
   assert.ok(await js("document.documentElement.scrollWidth<=innerWidth"));
 };
-const stop=()=>{game.kill();hello.kill();ridge.kill();browser.kill()};
-const timeout=setTimeout(()=>{stop();process.exit(2)},105000);
+const stop=()=>{game.kill();hello.kill();ridge.kill();district.kill();browser.kill()};
+const timeout=setTimeout(()=>{stop();process.exit(2)},150000);
 (async()=>{
   const info=path.join(profile,"DevToolsActivePort");
-  const [app,site,world]=await urls;
+  const [app,site,world,baku]=await urls;
   await wait(()=>fs.existsSync(info));
   const [port,route]=fs.readFileSync(info,'utf8').trim().split(/\r?\n/);
   ws=new WebSocket('ws://127.0.0.1:'+port+route);
@@ -202,9 +203,10 @@ const timeout=setTimeout(()=>{stop();process.exit(2)},105000);
   await capture("greeting");
   await size(320,568);
   await require('./world.cjs')({world,js,send,size,wait,capture,key,sleep,touch,tap});
+  await require('./city.cjs')({baku,js,send,size,wait,capture,key,sleep,touch,tap});
   assert.deepEqual(errors,[]);
   console.log("Course, two views, controls, pause, resume, game over, scoring, retry, HTML and AICode API passed.");
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
-  clearTimeout(timeout);game.kill();hello.kill();ridge.kill();
+  clearTimeout(timeout);game.kill();hello.kill();ridge.kill();district.kill();
   if(ws&&ws.readyState===1)ws.send(JSON.stringify({id:99,method:'Browser.close'}));else browser.kill();
 });

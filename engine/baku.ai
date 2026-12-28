@@ -1,0 +1,16 @@
+import webrealm
+world create "Bakı"
+world load "baku.wr"
+sun intensity 0.92
+player spawn -242 2.2 104
+player speed 8
+controls keyboard mobile
+view -242 104 -0.333 0.048 -0.333 "Azərbaycan prospekti"
+view 158 252.2 1.234 0.048 1.234 "Nizami küçəsi"
+view -390 -230 1.03 0.048 1.03 "İstiqlaliyyət küçəsi"
+view 202 -300 0.925 0.048 0.925 "Neftçilər prospekti"
+view -24 25 0.2 0.048 0.2 "Fəvvarələr meydanı"
+view 271 192 1.91 0.048 1.91 "Xəqani bağı"
+view 83 -477 -0.934 0.21 -0.934 "Qız Qalası"
+view 381 -397 2.38 0.048 -0.86 "Caspian waterfront"
+game start

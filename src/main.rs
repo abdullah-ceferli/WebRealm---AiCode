@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
+mod project;
 mod server;
 mod site;
+mod terra;
 mod world;
 use site::Site;
 use std::{
@@ -13,19 +15,21 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const HELP: &str = r#"WebRealm — HTML, 2D and 3D games with AICode
-  WebRealm demo [--template game|web|world] [--port PORT]   Run a bundled starter
-  WebRealm new DIR [--template game|web|world]         Create an editable project
+  WebRealm demo [--template game|web|world|baku] [--port PORT]   Run a bundled starter
+  WebRealm new DIR [--template game|web|world|baku]         Create an editable project
   WebRealm check [DIR]                           Validate a site or world
   WebRealm bake [DIR] --out NAME.wr              Save terrain inside a world project
   WebRealm dev [DIR] [--port PORT] [--db FILE]   Reload source on page refresh
   WebRealm build [DIR] [--out NEW_DIR]           Write a portable folder (default DIR/dist)
   WebRealm serve [DIR] [--port PORT] [--db FILE] Serve a fixed project snapshot
+  WebRealm terra generate baku [--out DIR]      Generate 1 km² of central Bakı
+  WebRealm terra import MAP.json --center LAT,LON --out DIR
   WebRealm --version
 
 Default 127.0.0.1:8080. Port 0 picks an available port.
 Add --lan or --lan=PRIVATE_IP to demo, dev or serve for phone testing.
 Only use a trusted network. Anyone who can reach the address can use the app.
-Worlds use main.ai. Sites use public/ and api/. Press Ctrl+C to stop."#;
+Worlds use main.ai or a locked src/ project with maps/. Sites use public/ and api/. Press Ctrl+C to stop."#;
 
 // A UDP connect selects an interface using the OS route table. No data is sent.
 fn private_address(value: Option<&str>) -> Result<Ipv4Addr> {
@@ -52,6 +56,9 @@ fn private_address(value: Option<&str>) -> Result<Ipv4Addr> {
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     let cmd = args.next().unwrap_or_default();
+    if cmd == "terra" {
+        return terra::run(args.collect());
+    }
     if args.len() == 0 {
         match cmd.as_str() {
             "" | "--help" | "-h" | "help" => {

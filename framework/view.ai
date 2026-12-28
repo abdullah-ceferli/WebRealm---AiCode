@@ -1,0 +1,13 @@
+# Angles in radians. Coordinates in local metres east and north.
+str title float x float z float yaw float pitch float aerial
+assert le abs x 498.0
+assert le abs z 498.0
+assert le abs pitch 1.4
+new point object
+put point "name" title
+put point "x" x
+put point "z" z
+put point "yaw" yaw
+put point "pitch" pitch
+put point "aerial" aerial
+return point

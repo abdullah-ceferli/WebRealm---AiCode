@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Bakı · WebRealm Terra</title>
+<link rel="stylesheet" href="/city.css">
+</head>
+<body>
+<main id="city" data-state="loading">
+<canvas id="sky"></canvas><canvas id="world"></canvas><canvas id="overlay"></canvas>
+<header>
+  <div class="brand panel">
+    <svg viewBox="0 0 42 44" aria-hidden="true"><path fill="#e5aa62" d="m21 1 20 11-20 11L1 12z"/><path fill="#fbe3b1" d="m1 17 20 11 20-11v6L21 34 1 23z"/><path fill="#c98a49" d="M1 28 21 39 41 28v5L21 44 1 33z"/></svg>
+    <div><h1 id="title">Bakı</h1><small>Terra &nbsp; / &nbsp; 1 km²</small></div>
+  </div>
+  <nav class="panel" aria-label="View">
+    <button id="street"><svg viewBox="0 0 24 24"><path d="M8 3 3 21m13-18 5 18M12 4v3m0 4v2m0 4v3"/></svg>Street</button>
+    <button id="aerial"><svg viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>Aerial</button>
+    <button id="map"><svg viewBox="0 0 24 24"><path d="M2 6l7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15m6-12v15"/></svg>Map</button>
+  </nav>
+  <div class="actions">
+    <button class="panel" id="photo" title="Save a PNG (F)" aria-label="Save a photo"><svg viewBox="0 0 24 24"><path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+    <button class="panel" id="help" title="Controls and map details" aria-label="Controls and map details"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.4"/></svg></button>
+  </div>
+</header>
+<div id="position">
+  <button class="panel" id="radar" title="Open map" aria-label="Open map"><canvas id="mini" width="240" height="240"></canvas></button>
+  <div class="panel picker">
+    <div><small id="index">Central Bakı</small><b id="name"></b></div>
+    <div class="arrows"><button id="prev" aria-label="Previous viewpoint">‹</button><button id="next" aria-label="Next viewpoint">›</button></div>
+  </div>
+</div>
+<div class="panel" id="guide"></div>
+<div id="notice" class="panel" hidden></div>
+<div class="credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · ODbL</div>
+<div id="loading" class="panel">Drawing the district…</div>
+<dialog id="about" class="panel">
+  <small>WebRealm Terra · v0.4</small><h2>Explore the district</h2>
+  <p id="facts"></p>
+  <p>Drag to look around. Use WASD or the arrow keys to move. In Aerial view use Q and E to descend and climb, or scroll to change altitude. Select a point on the map to go there.</p>
+  <p>On touchscreens, drag on the left to move and on the right to look. The arrows beside the place name change viewpoints.</p>
+  <p>Press F to save a photo, H to hide or show controls, and R to return to the current viewpoint.</p>
+  <button id="close">Back to the city</button>
+</dialog>
+</main>
+<script type="module" src="/city.js"></script>
+</body></html>

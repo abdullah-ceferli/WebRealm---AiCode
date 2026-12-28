@@ -13,7 +13,7 @@ use std::{
 
 const ENGINE: &[u8] = include_bytes!("../engine/webrealm.js");
 const LIMIT: usize = 64 * 1024 * 1024;
-type Files = BTreeMap<String, Bytes>;
+pub(crate) type Files = BTreeMap<String, Bytes>;
 
 pub struct Site {
     pub api: Option<App>,
@@ -30,6 +30,12 @@ macro_rules! template {
 }
 
 pub fn starter(kind: &str) -> Result<Site> {
+    if kind == "baku" {
+        return Site::from_city(
+            Bytes::from_static(crate::terra::STARTER),
+            crate::terra::baku()?,
+        );
+    }
     if kind == "world" {
         return Site::from_world(Bytes::from_static(world::STARTER), None);
     }
@@ -52,7 +58,7 @@ pub fn starter(kind: &str) -> Result<Site> {
             "api/routes.json",
             "api/greet.ai"
         ),
-        _ => return Err("Choose --template game, web or world.".into()),
+        _ => return Err("Choose --template game, web, world or baku.".into()),
     };
     Site::compile(files)
 }
@@ -142,7 +148,20 @@ fn collect(root: &Path, dir: &str, files: &mut Files, remaining: &mut usize) -> 
 impl Site {
     fn from_world(source: Bytes, root: Option<&Path>) -> Result<Self> {
         let world = World::compile(&source, root)?;
+        Self::world_files(source, world)
+    }
+    pub fn from_city(source: Bytes, map: Bytes) -> Result<Self> {
+        let world = World::with_map(&source, None, Some(map))?;
+        Self::world_files(source, world)
+    }
+    fn world_files(source: Bytes, world: World) -> Result<Self> {
         let mut files = Files::from([("main.ai".to_owned(), source)]);
+        if world.config.get("city").is_some() {
+            files.insert(
+                "MAP-CREDITS.md".into(),
+                Bytes::from_static(crate::terra::NOTICE),
+            );
+        }
         if let Some((name, data)) = &world.map {
             files.insert(name.clone(), data.clone());
         }
@@ -153,6 +172,17 @@ impl Site {
         })
     }
     pub fn load(root: &Path) -> Result<Self> {
+        if root.join("src/main.ai").try_exists()?
+            && root.join("src/aicode.json").try_exists()?
+            && !root.join("public").exists()
+        {
+            let (world, files) = crate::project::load(root)?;
+            return Ok(Self {
+                api: None,
+                world: Some(world),
+                files,
+            });
+        }
         let entry = root.join("main.ai");
         if fs::symlink_metadata(&entry).is_ok() && !root.join("public").exists() {
             return Self::from_world(world::read_file(&entry, MAX_BYTES)?, Some(root));

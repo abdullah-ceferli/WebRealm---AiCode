@@ -1,0 +1,18 @@
+# The first viewpoint is the spawn. The host resolves the map inside maps/.
+str title str filename json views json player float sun
+assert gt len views 0
+assert le len views 64
+assert ge sun 0.0
+assert le sun 2.0
+set origin get views 0
+new scene object
+put scene "name" title
+put scene "map" filename
+put scene "x" get origin "x"
+put scene "z" get origin "z"
+put scene "y" get player "y"
+put scene "speed" get player "speed"
+put scene "controls" get player "controls"
+put scene "views" views
+put scene "sun" sun
+return scene

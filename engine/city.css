@@ -1,0 +1,58 @@
+*{box-sizing:border-box}
+body{margin:0;background:#cbd5d7;color:white;font:550 15px/1.36 "Segoe UI",system-ui,sans-serif}
+main{position:fixed;inset:0;isolation:isolate;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;--gap:clamp(14px,2.3vw,36px);--left:max(var(--gap),env(safe-area-inset-left));--right:max(var(--gap),env(safe-area-inset-right));--bottom:max(var(--gap),env(safe-area-inset-bottom))}
+main>canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+header,nav,button,.actions,.brand,#position,.picker,.arrows{display:flex;align-items:center}
+header{position:absolute;top:max(var(--gap),env(safe-area-inset-top));left:var(--left);right:var(--right);justify-content:space-between}
+.panel{border:1px solid #ffffff45;background:#112331ed;border-radius:14px;box-shadow:0 6px 18px #101d2630,inset 0 1px #ffffff0a}
+.brand{gap:13px;padding:10px 20px 11px 14px}.brand svg{width:36px}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-1px;line-height:1.15;max-width:22vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+small{font-size:10px;letter-spacing:1.8px;text-transform:uppercase;font-weight:750;color:#ffc478}
+button{font:inherit;border:0;color:inherit;background:none;cursor:pointer;justify-content:center;min-width:44px;min-height:44px;padding:0;border-radius:10px;touch-action:manipulation}
+button:hover{background:#375063}button:focus-visible,a:focus-visible{outline:3px solid #ffc686}
+button:disabled{opacity:.48;cursor:default}
+button svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.85}
+nav{position:absolute;left:50%;transform:translateX(-50%);padding:4px;gap:4px}
+nav button{gap:9px;min-width:106px;font-weight:650}
+nav button[aria-pressed=true]{background:#f9c17d;color:#192930}
+.actions{gap:10px}.actions button{width:49px;height:49px}
+#position{position:absolute;left:var(--left);bottom:var(--bottom);gap:14px}
+#radar{border-radius:50%;border:3px solid #fff7dd;overflow:hidden;padding:0}
+#mini{width:115px;height:115px}
+.picker{padding:12px 8px 12px 17px;gap:19px;min-width:286px;justify-content:space-between}
+.picker b{display:block;font-size:17px;letter-spacing:-.25px;max-width:27vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.arrows button{font:28px/1 system-ui;color:#fff3db}
+#guide,.credit{position:absolute;right:var(--right);bottom:calc(var(--bottom) + 22px)}
+#guide{font-size:13px;padding:11px 16px;line-height:22px;font-weight:600}
+.credit{bottom:max(7px,env(safe-area-inset-bottom));right:10px;font-size:11px;color:#fff;background:#122330be;padding:2px 6px;border-radius:5px}
+a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}
+#loading,#notice{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);padding:15px 25px}
+#notice{top:25%;font-size:14px;white-space:nowrap}
+dialog{margin:auto;width:min(460px,90vw);max-height:88dvh;color:white;padding:25px 28px}
+dialog::backdrop{background:#0e1c2b80;backdrop-filter:blur(4px)}dialog p{font-weight:400;line-height:1.55;color:#dae3ea;margin:12px 0}
+dialog button{background:#ffc37b;color:#132536;padding:0 20px;font-weight:bold;margin-top:20px}
+dialog button:hover{background:#ffe5c2}
+.clean :is(header,#guide,#position,#notice),[hidden]{display:none!important}
+[data-mode="map"] #radar{display:none}
+@media(max-width:940px){
+ #mini{width:83px;height:83px}.picker{min-width:0;gap:8px}
+ #guide{font-size:12px}nav button{min-width:85px;font-size:14px}
+ .brand{gap:9px;padding:8px 12px}.brand svg{width:28px}h1{font-size:21px}
+}
+@media(max-width:740px){
+ main{--gap:11px}header{align-items:start}.actions{gap:6px}.actions button{width:44px;height:44px}
+ nav{top:66px}nav button{min-width:83px;gap:6px}nav button svg{width:16px}
+ #position{bottom:calc(var(--bottom) + 19px);gap:7px;right:var(--right)}
+ #guide{display:none}.picker{padding:7px 4px 7px 12px;flex:1;min-width:0;gap:2px}
+ .picker b{font-size:14px;max-width:39vw}.picker small{font-size:9px;letter-spacing:1px}
+ #mini{width:63px;height:63px}.picker>div:first-child{min-width:0}
+ #notice{top:35%}h1{max-width:38vw}
+}
+@media(max-height:510px) and (min-width:510px){
+ main{--gap:7px}.brand svg,.brand small,#guide{display:none}
+ nav{top:0}nav button{min-width:71px}nav button svg{display:none}
+ .brand{min-height:48px;padding:6px 10px}.actions button{width:44px;height:44px}
+ #position{bottom:max(8px,env(safe-area-inset-bottom));right:auto}#mini{width:56px;height:56px}
+ .picker{flex:none}.picker b{max-width:170px;font-size:13px}.picker small{font-size:9px}
+ .credit{font-size:9px}
+}

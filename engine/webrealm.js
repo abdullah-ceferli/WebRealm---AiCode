@@ -172,6 +172,7 @@ const vertex = `
   varying mediump vec3 tint;
   varying mediump vec2 texCoord;
   varying mediump float haze;
+  varying mediump vec2 detailUV;
   void main() {
     vec3 world = position;
     if (shadow) world -= sun * (max(position.y - plane, 0.0) / max(sun.y, 0.001));
@@ -179,6 +180,7 @@ const vertex = `
     gl_Position = vec4(p.x*lens.x, p.y*lens.y + p.z*lens.z,
                        p.z*depth.x + depth.y, p.z);
     texCoord = uv;
+    detailUV = position.xz * 0.125;
     haze = smoothstep(lens.w*.20, lens.w, p.z);
     // Double-sided facets, including v0.1 geometry with mixed winding.
     vec3 n = dot(normal, eye-position) < 0.0 ? -normal : normal;
@@ -188,16 +190,19 @@ const vertex = `
 
 const fragment = `
   precision mediump float;
-  uniform sampler2D image;
+  uniform sampler2D image, detail;
+  uniform bool useDetail;
   uniform vec3 fogColor;
   uniform vec4 shadowColor;
   uniform bool shadow, textured;
   varying mediump vec2 texCoord;
   varying mediump vec3 tint;
   varying mediump float haze;
+  varying mediump vec2 detailUV;
   void main() {
     vec4 texel = textured ? texture2D(image, texCoord) : vec4(1.0);
     if (texel.a < .5) discard;
+    if (useDetail) texel.rgb *= 0.55 + texture2D(detail, detailUV).rgb * 0.90;
     if (shadow) gl_FragColor = vec4(shadowColor.rgb, shadowColor.a*(1.0-haze));
     else gl_FragColor = vec4(mix(tint*texel.rgb, fogColor, haze*.90), 1.0);
   }`;
@@ -292,7 +297,8 @@ export class Mesh extends Geometry {
     const gl = this.gl, program = this.program = gl.createProgram();
     for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
       const shader = gl.createShader(type);
-      gl.shaderSource(shader, source);
+      const high=gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER,gl.HIGH_FLOAT).precision>0;
+      gl.shaderSource(shader,high?source.replaceAll('varying mediump vec2','varying highp vec2'):source);
       gl.compileShader(shader);
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
       gl.attachShader(program, shader);
@@ -309,25 +315,30 @@ export class Mesh extends Geometry {
     }
     this.u = {};
     for (const name of ['eye','view','lens','depth','sun','sunlight','ambient','plane',
-                        'shade','shadow','fogColor','shadowColor','textured','image']) {
+                        'shade','shadow','fogColor','shadowColor','textured','image','detail','useDetail']) {
       this.u[name] = gl.getUniformLocation(program, name);
     }
     gl.uniform1i(this.u.image, 0);
+    gl.uniform1i(this.u.detail, 1);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     // WebGL requires a complete sampler even for untextured draw calls.
     this.white = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D,this.white);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D,this.white);
+    gl.activeTexture(gl.TEXTURE0);
     for (const map of this.maps) this.upload(map);
+    if (this.staticScene) gl.bufferData(gl.ARRAY_BUFFER,this.staticScene.data,gl.STATIC_DRAW);
   }
-  texture(source, {repeat=false}={}) {
+  texture(source, {repeat=false,anisotropy=1}={}) {
     const w = source.naturalWidth ?? source.width, h = source.naturalHeight ?? source.height;
     if (!w || !h || Math.max(w,h)>this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE))
       throw new RangeError('Use a loaded image or canvas within the GPU size limit');
     if (repeat && !(powerOfTwo(w) && powerOfTwo(h)))
       throw new RangeError('Repeating WebGL 1 textures need power-of-two dimensions');
-    const map = {source,repeat};
+    const map = {source,repeat,anisotropy};
     this.upload(map);
     this.maps.add(map);
     return map;
@@ -342,6 +353,9 @@ export class Mesh extends Geometry {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, map.repeat ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
     if (map.repeat) gl.generateMipmap(gl.TEXTURE_2D);
+    const ext=map.anisotropy>1 && gl.getExtension('EXT_texture_filter_anisotropic');
+    if(ext)gl.texParameterf(gl.TEXTURE_2D,ext.TEXTURE_MAX_ANISOTROPY_EXT,
+        Math.min(map.anisotropy,gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
   }
   release(map) {
     if (this.maps.delete(map)) this.gl.deleteTexture(map.handle);
@@ -380,17 +394,41 @@ export class Mesh extends Geometry {
       gl.uniform4f(u.shadowColor,...rgb(shadow.color ?? 0x10162c),clamp(shadow.opacity ?? .40,0,1));
     }
   }
+  // Reuse one GPU upload for a static city. begin() still updates the view,
+  // sunlight and fog. A normal end() returns to streaming geometry.
+  retain() {
+    const gl=this.gl;
+    this.staticScene={data:this.pack(),batches:this.batches.slice()};
+    gl.bufferData(gl.ARRAY_BUFFER,this.staticScene.data,gl.STATIC_DRAW);
+    this.data=new Float32Array(65536);
+    this.used=0;
+  }
+  replay() {
+    if(!this.staticScene)throw new Error('Call retain before replay');
+    this.drawBatches(this.staticScene.batches);
+  }
   end() {
-    const gl = this.gl, u=this.u;
+    const gl=this.gl;
+    this.staticScene=null;
     gl.bufferData(gl.ARRAY_BUFFER, this.data.subarray(0,this.used), gl.DYNAMIC_DRAW);
+    this.drawBatches(this.batches);
+  }
+  drawBatches(batches) {
+    const gl=this.gl,u=this.u;
     // Project casters before the opaque pass. Depth resolves the silhouette
     // once, so overlapping faces do not darken the same shadow repeatedly.
     for (let pass=this.shadows?1:0; pass>=0; pass--) {
       gl.uniform1i(u.shadow,pass);
-      for (const batch of this.batches) {
+      for (const batch of batches) {
         if (pass && !batch.cast) continue;
         gl.uniform1i(u.shade,!pass && this.lighting && batch.lit);
         gl.uniform1i(u.textured,Boolean(batch.map));
+        gl.uniform1i(u.useDetail,Boolean(batch.map?.detail));
+        if(batch.map?.detail){
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D,batch.map.detail.handle);
+          gl.activeTexture(gl.TEXTURE0);
+        }
         gl.bindTexture(gl.TEXTURE_2D,batch.map?.handle ?? this.white);
         gl.drawArrays(gl.TRIANGLES,batch.first,batch.count);
       }

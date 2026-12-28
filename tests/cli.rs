@@ -113,7 +113,7 @@ fn both_starters_and_non_destructive_builds() {
     let temp = Folder::new();
     assert!(
         temp.call(&["--version"], true)
-            .starts_with("WebRealm 0.3.0 (AICode 2.")
+            .starts_with("WebRealm 0.4.0 (AICode 2.")
     );
     for kind in ["web", "game"] {
         temp.call(&["new", kind, "--template", kind], true);
@@ -254,4 +254,100 @@ fn single_file_world_bake_reload_and_portable_build() {
     packed.request("GET", "/ridge.wr", "", "", 404);
     fs::write(root.join("ridge.wr"), &data[..16]).unwrap();
     assert!(temp.call(&["check", "ridge"], false).contains("length"));
+}
+
+#[test]
+fn terra_import_and_portable_district() {
+    let tmp = Folder::new();
+    tmp.call(
+        &[
+            "terra", "generate", "baku", "--size", "1km", "--out", "district",
+        ],
+        true,
+    );
+    tmp.call(&["terra", "generate", "baku", "--out", "district"], false);
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/data/baku.osm.json");
+    tmp.call(
+        &[
+            "terra",
+            "import",
+            source,
+            "--center",
+            "40.3702,49.8367",
+            "--out",
+            "custom",
+        ],
+        true,
+    );
+    tmp.call(
+        &[
+            "terra", "import", source, "--center", "100,49", "--out", "invalid",
+        ],
+        false,
+    );
+    tmp.call(&["terra", "generate", "baku", "--size", "2km"], false);
+    let root = tmp.0.join("district");
+    let data = fs::read(root.join("baku.wr")).unwrap();
+    assert_eq!(data, fs::read(tmp.0.join("custom/city.wr")).unwrap());
+    assert!(tmp.call(&["check", "district"], true).contains("Neftçilər"));
+    tmp.call(&["build", "district"], true);
+    assert_eq!(data, fs::read(root.join("dist/baku.wr")).unwrap());
+    assert!(root.join("dist/MAP-CREDITS.md").is_file());
+    let server = Server::start(Path::new(CLI), &root.join("dist"), &["serve"]);
+    assert!(server.get("/").contains("city.js"));
+    assert!(server.get("/scene.json").contains("\"buildings\":598"));
+    server.request("GET", "/main.ai", "", "", 404);
+    server.request("GET", "/baku.wr", "", "", 404);
+    fs::write(root.join("baku.wr"), &data[..40]).unwrap();
+    tmp.call(&["check", "district"], false);
+}
+
+#[test]
+fn locked_webrealm_project_and_package_integrity() {
+    use sha2::{Digest, Sha256};
+    let tmp = Folder::new();
+    tmp.call(&["new", "starter", "--template", "baku"], true);
+    let root = tmp.0.join("game");
+    let src = root.join("src");
+    fs::create_dir_all(src.join("aicode-packages")).unwrap();
+    fs::create_dir(root.join("maps")).unwrap();
+    fs::copy(tmp.0.join("starter/baku.wr"), root.join("maps/baku.wr")).unwrap();
+    let functions = serde_json::json!({
+        "city":include_str!("../framework/city.ai").replace("\r\n","\n"),
+        "player":include_str!("../framework/player.ai").replace("\r\n","\n"),
+        "view":include_str!("../framework/view.ai").replace("\r\n","\n")
+    });
+    let snapshot = format!(r#"{{"version":"0.4.0","functions":{functions},"libraries":{{}}}}"#);
+    let hash = format!("{:x}", Sha256::digest(snapshot.as_bytes()));
+    let body = format!("{:x}", Sha256::digest(functions.to_string()));
+    let deps =
+        serde_json::json!({"webrealm":{"source":"../offline","version":"0.4.0","sha256":hash}});
+    let manifest = serde_json::json!({"version":"0.1.0","dependencies":deps});
+    let lock = serde_json::json!({"format":1,"dependencies":deps,"libraries":{"webrealm":body}});
+    let cache = src.join(format!("aicode-packages/{hash}.json"));
+    fs::write(&cache, &snapshot).unwrap();
+    fs::write(src.join("aicode.lock"), lock.to_string()).unwrap();
+    fs::write(src.join("aicode.json"), manifest.to_string()).unwrap();
+    fs::write(src.join("views.ai"),"new tour array\npush tour call webrealm.view \"Boulevard\" 202.0 -300.0 0.925 0.048 0.925\nreturn tour").unwrap();
+    let main = "set pilot call webrealm.player 2.2 8.0 \"both\"\nreturn call webrealm.city \"Bakı\" \"baku.wr\" call views pilot 0.92";
+    fs::write(src.join("main.ai"), main).unwrap();
+    let config = tmp.call(&["check", "game"], true);
+    assert!(config.contains("Boulevard"));
+    tmp.call(&["build", "game"], true);
+    assert_eq!(config, tmp.call(&["check", "game/dist"], true));
+    let server = Server::start(Path::new(CLI), &root, &["dev"]);
+    server.request("GET", "/src/main.ai", "", "", 404);
+    server.request("GET", "/src/aicode.lock", "", "", 404);
+    fs::write(src.join("main.ai"), main.replace("baku.wr", "../baku.wr")).unwrap();
+    tmp.call(&["check", "game"], false);
+    fs::write(src.join("main.ai"), main).unwrap();
+    fs::write(&cache, snapshot.replace("return scene", "return player")).unwrap();
+    assert!(tmp.call(&["check", "game"], false).contains("differs"));
+    fs::write(&cache, snapshot).unwrap();
+    fs::write(
+        src.join("aicode.lock"),
+        lock.to_string().replace(&hash, "tampered"),
+    )
+    .unwrap();
+    tmp.call(&["check", "game"], false);
 }

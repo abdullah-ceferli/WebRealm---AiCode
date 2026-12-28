@@ -285,6 +285,14 @@ fn classify(e: &Value, grid: &Grid) -> Result<Option<Feature>> {
         if !tag("lanes").is_empty() {
             f.flags |= 2
         }
+        // Direction flags are optional. Older WRC1 extracts are bidirectional.
+        if matches!(f.kind, 2 | 3) {
+            f.flags |= match tag("oneway") {
+                "yes" | "1" | "true" => 8,
+                "-1" | "reverse" => 16,
+                _ => 0,
+            };
+        }
         if road == "pedestrian" {
             f.flags |= 4
         }
@@ -509,6 +517,19 @@ mod tests {
         assert_eq!(corners.len(), 4);
         assert!(corners.iter().flatten().all(|&v| v.abs() == 500.));
         assert!(polygon(vec![[0., 0.], [0., 0.], [1., 1.], [0., 0.]]).is_none());
+    }
+
+    #[test]
+    fn motor_road_directions_survive_import() {
+        let grid = Grid::new((0., 0.)).unwrap();
+        for (direction, expected) in [("yes", 8), ("-1", 16), ("no", 0)] {
+            let item = json!({"id":55,"type":"way","tags":{"highway":"residential","oneway":direction},
+                "geometry":[{"lat":0,"lon":0},{"lat":0.001,"lon":0.001}]});
+            assert_eq!(
+                classify(&item, &grid).unwrap().unwrap().flags & 24,
+                expected
+            );
+        }
     }
 
     #[test]

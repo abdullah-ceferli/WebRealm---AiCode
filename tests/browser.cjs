@@ -40,7 +40,7 @@ const size=async(width,height)=>{
   assert.ok(await js("document.documentElement.scrollWidth<=innerWidth"));
 };
 const stop=()=>{game.kill();hello.kill();ridge.kill();district.kill();browser.kill()};
-const timeout=setTimeout(()=>{stop();process.exit(2)},150000);
+const timeout=setTimeout(()=>{stop();process.exit(2)},210000);
 (async()=>{
   const info=path.join(profile,"DevToolsActivePort");
   const [app,site,world,baku]=await urls;
@@ -204,6 +204,10 @@ const timeout=setTimeout(()=>{stop();process.exit(2)},150000);
   await size(320,568);
   await require('./world.cjs')({world,js,send,size,wait,capture,key,sleep,touch,tap});
   await require('./city.cjs')({baku,js,send,size,wait,capture,key,sleep,touch,tap});
+  await size(1000,650);
+  await send('Page.navigate',{url:baku+'?session'});
+  await wait(()=>js("location.search==='?session' && document.querySelector('#city')?.dataset.state==='ready'"));
+  await require('./room.cjs')({url:baku,send,js,wait,key,sleep,select:id=>{sid=id},first:sid});
   assert.deepEqual(errors,[]);
   console.log("Course, two views, controls, pause, resume, game over, scoring, retry, HTML and AICode API passed.");
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{

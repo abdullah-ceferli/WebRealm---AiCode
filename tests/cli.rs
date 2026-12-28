@@ -113,7 +113,7 @@ fn both_starters_and_non_destructive_builds() {
     let temp = Folder::new();
     assert!(
         temp.call(&["--version"], true)
-            .starts_with("WebRealm 0.5.0 (AICode 2.")
+            .starts_with("WebRealm 0.8.0 (AICode 2.")
     );
     for kind in ["web", "game"] {
         temp.call(&["new", kind, "--template", kind], true);
@@ -298,6 +298,32 @@ fn terra_import_and_portable_district() {
     assert!(server.get("/driving.js").contains("DistrictPhysics"));
     assert!(server.get("/coupe.js").contains("coupe("));
     assert!(server.get("/scene.json").contains("vehicle"));
+    assert!(server.get("/scene.json").contains("\"multiplayer\":8"));
+    for file in [
+        "/foot.js",
+        "/room.js",
+        "/routes.js",
+        "/navigation.js",
+        "/traffic.js",
+        "/actors.js",
+    ] {
+        assert!(!server.get(file).is_empty());
+    }
+    let room = "/_webrealm/room";
+    let update = r#"{"key":"abc123ffabc123ffabc123ffabc123ff","seq":1,"state":{"mode":"walk","x":2,"z":2,"speed":0,"yaw":0,"wave":false}}"#;
+    server.request("GET", room, "", "", 405);
+    server.request("POST", room, "", update, 415);
+    server.request(
+        "POST",
+        room,
+        "Origin: https://other.invalid\r\n",
+        update,
+        403,
+    );
+    server.post(room, &" ".repeat(1025), 413);
+    server.post(room, "{}", 400);
+    assert!(server.post(room, update, 200).contains("\"peers\":[]"));
+    server.post(room, update, 409);
     assert!(server.get("/scene.json").contains("\"buildings\":598"));
     server.request("GET", "/main.ai", "", "", 404);
     server.request("GET", "/baku.wr", "", "", 404);
@@ -316,16 +342,19 @@ fn locked_webrealm_project_and_package_integrity() {
     fs::create_dir(root.join("maps")).unwrap();
     fs::copy(tmp.0.join("starter/baku.wr"), root.join("maps/baku.wr")).unwrap();
     let functions = serde_json::json!({
+        "traffic":include_str!("../framework/traffic.ai").replace("\r\n","\n"),
+        "walker":include_str!("../framework/walker.ai").replace("\r\n","\n"),
+        "multiplayer":include_str!("../framework/multiplayer.ai").replace("\r\n","\n"),
         "vehicle":include_str!("../framework/vehicle.ai").replace("\r\n","\n"),
         "city":include_str!("../framework/city.ai").replace("\r\n","\n"),
         "player":include_str!("../framework/player.ai").replace("\r\n","\n"),
         "view":include_str!("../framework/view.ai").replace("\r\n","\n")
     });
-    let snapshot = format!(r#"{{"version":"0.5.0","functions":{functions},"libraries":{{}}}}"#);
+    let snapshot = format!(r#"{{"version":"0.8.0","functions":{functions},"libraries":{{}}}}"#);
     let hash = format!("{:x}", Sha256::digest(snapshot.as_bytes()));
     let body = format!("{:x}", Sha256::digest(functions.to_string()));
     let deps =
-        serde_json::json!({"webrealm":{"source":"../offline","version":"0.5.0","sha256":hash}});
+        serde_json::json!({"webrealm":{"source":"../offline","version":"0.8.0","sha256":hash}});
     let manifest = serde_json::json!({"version":"0.1.0","dependencies":deps});
     let lock = serde_json::json!({"format":1,"dependencies":deps,"libraries":{"webrealm":body}});
     let cache = src.join(format!("aicode-packages/{hash}.json"));
@@ -333,13 +362,18 @@ fn locked_webrealm_project_and_package_integrity() {
     fs::write(src.join("aicode.lock"), lock.to_string()).unwrap();
     fs::write(src.join("aicode.json"), manifest.to_string()).unwrap();
     fs::write(src.join("views.ai"),"new tour array\npush tour call webrealm.view \"Boulevard\" 202.0 -300.0 0.925 0.048 0.925\nreturn tour").unwrap();
-    let main = "set pilot call webrealm.player 2.2 8.0 \"both\"\nset scene call webrealm.city \"Bakı\" \"baku.wr\" call views pilot 0.92\nput scene \"vehicle\" call webrealm.vehicle \"#ffa823\" 115.0 6.5 12.0 true\nreturn scene";
+    let main = "set pilot call webrealm.player 2.2 8.0 \"both\"\nset scene call webrealm.city \"Bakı\" \"baku.wr\" call views pilot 0.92\nput scene \"vehicle\" call webrealm.vehicle \"#ffa823\" 115.0 6.5 12.0 true\nput scene \"walker\" call webrealm.walker \"#aabb33\" 9.0\nput scene \"traffic\" call webrealm.traffic 24 40 606\nput scene \"multiplayer\" call webrealm.multiplayer 8\nreturn scene";
     fs::write(src.join("main.ai"), main).unwrap();
     let config = tmp.call(&["check", "game"], true);
     assert!(config.contains("Boulevard") && config.contains("#ffa823"));
     for bad in [
         main.replace("#ffa823", "#zz0000"),
         main.replace("115.0", "212.0"),
+        main.replace("24 40 606", "49 40 606"),
+        main.replace("24 40 606", "24 97 606"),
+        main.replace("24 40 606", "24 40 -1"),
+        main.replace("9.0", "7.0"),
+        main.replace("multiplayer 8", "multiplayer 17"),
         main.replace("12.0", "0.0"),
     ] {
         fs::write(src.join("main.ai"), bad).unwrap();

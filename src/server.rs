@@ -22,6 +22,7 @@ struct Host {
     access: Access,
     address: std::net::SocketAddr,
     slots: Arc<Semaphore>,
+    room: std::sync::Mutex<crate::room::Room>,
 }
 
 pub async fn serve(
@@ -37,6 +38,7 @@ pub async fn serve(
         access,
         address,
         slots: Arc::new(Semaphore::new(8)),
+        room: Default::default(),
     });
     axum::serve(listener, Router::new().fallback(handle).with_state(state)).await
 }
@@ -94,6 +96,24 @@ async fn dispatch(host: Arc<Host>, request: Request) -> Result<Response, StatusC
     let (parts, body) = request.into_parts();
     let method = parts.method.as_str();
     let raw = parts.uri.path();
+    if raw == "/_webrealm/room" {
+        let capacity = host
+            .site
+            .read()
+            .map_err(|_| INTERNAL)?
+            .world
+            .as_ref()
+            .and_then(|w| w.config["multiplayer"].as_u64())
+            .ok_or(StatusCode::NOT_FOUND)?;
+        if method != "POST" {
+            return Err(StatusCode::METHOD_NOT_ALLOWED);
+        }
+        let _permit = host
+            .slots
+            .try_acquire()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        return crate::room::sync(&host.room, capacity as usize, &parts.headers, body).await;
+    }
     if raw.starts_with("/api/") {
         let site = host.site.read().map_err(|_| INTERNAL)?.clone();
         if site.api.is_none() {

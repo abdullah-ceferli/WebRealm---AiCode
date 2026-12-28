@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod project;
+mod room;
 mod server;
 mod site;
 mod terra;

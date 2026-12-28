@@ -1,0 +1,13 @@
+# Active population budgets and reproducible random seed.
+int cars int walkers int seed
+assert ge cars 0
+assert le cars 48
+assert ge walkers 0
+assert le walkers 96
+assert ge seed 0
+assert le seed 4294967295
+new population object
+put population "cars" cars
+put population "walkers" walkers
+put population "seed" seed
+return population

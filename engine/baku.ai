@@ -3,9 +3,12 @@ world create "Bakı"
 world load "baku.wr"
 sun intensity 0.92
 player spawn -242 2.2 104
-player speed 8
+player speed 2.4
+walker "#ee6636" 5.8
 controls keyboard mobile
 vehicle "#fa5824" 126 6.8 12 false
+traffic 24 40 606
+multiplayer 8
 view -242 104 -0.333 0.048 -0.333 "Azərbaycan prospekti"
 view 158 252.2 1.234 0.048 1.234 "Nizami küçəsi"
 view -390 -230 1.03 0.048 1.03 "İstiqlaliyyət küçəsi"

@@ -89,8 +89,10 @@ export class DistrictPhysics {
         const offset=road.size*((i+.5)/n-.5);
         const px=u+dz*offset,pz=v-dx*offset;
         for(const direction of [1,-1]){
+          if(road.flags & (direction===1?16:8))continue;
           const angle=Math.atan2(dx*direction,dz*direction);
-          const cost=Math.hypot(px-x,pz-z)+Math.abs(turn(angle-yaw))*3;
+          const island=this.mainRoads && !this.mainRoads.has(road);
+          const cost=Math.hypot(px-x,pz-z)+Math.abs(turn(angle-yaw))*3+(island?60:0);
           if(cost>=score || this.hit(px,pz,angle))continue;
           let penalty=0;
           for(const dist of [2,4,6,9,12]){
@@ -158,7 +160,8 @@ export class Car {
     const dyaw=2*v*Math.sin(slip)*step/axle,heading=this.yaw+slip+dyaw*.5;
     const x=this.x+v*step*Math.sin(heading),z=this.z+v*step*Math.cos(heading);
     const yaw=turn(this.yaw+dyaw);
-    const hit=v?this.physics.hit(x,z,yaw):'';
+    const wall=v?this.physics.hit(x,z,yaw):'';
+    const hit=wall || (v && this.physics.movingHit?.(x,z,yaw));
     let event='';
     if(hit){
       // Refine the last safe pose. Otherwise a fast stop leaves a visible
@@ -166,13 +169,14 @@ export class Car {
       let low=0,high=1;
       for(let i=0;i<10;i++){
         const t=(low+high)*.5;
-        if(this.physics.hit(this.x+(x-this.x)*t,this.z+(z-this.z)*t,this.yaw+dyaw*t))high=t;
+        const u=this.x+(x-this.x)*t,q=this.z+(z-this.z)*t,a=this.yaw+dyaw*t;
+        if(this.physics.hit(u,q,a)||this.physics.movingHit?.(u,q,a))high=t;
         else low=t;
       }
       this.x+=(x-this.x)*low;this.z+=(z-this.z)*low;
       this.yaw=turn(this.yaw+dyaw*low);
       this.distance+=Math.abs(v)*step*low;
-      this.blockedDirection=Math.sign(v);
+      this.blockedDirection=wall?Math.sign(v):0;
       event=hit;
       this.speed=0;this.brakes=true;
     }else{

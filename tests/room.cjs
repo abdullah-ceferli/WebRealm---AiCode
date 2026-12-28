@@ -1,0 +1,66 @@
+const assert=require('node:assert/strict');
+
+// Use two independent documents with real fetch calls to the local Rust server.
+module.exports=async ({url,send,js,wait,key,sleep,select,first,photo})=>{
+  const peers=()=>js("import('/city.js').then(m=>m.inspectPlayers())");
+  const field=name=>js("document.querySelector('#city').dataset."+name);
+  const active=()=>wait(async()=>await field('network')==='Online');
+  const press=async code=>{await key('keyDown',code);await key('keyUp',code)};
+  const join=async()=>{
+    await js("document.getElementById('help').click();document.getElementById('join').click()");
+    await active();
+  };
+  if(await field('mode')!=='drive')await press('KeyV');
+  await join();
+  const {targetId}=await send('Target.createTarget',{url:'about:blank'});
+  const second=(await send('Target.attachToTarget',{targetId,flatten:true})).sessionId;
+  select(second);
+  await send('Runtime.enable');await send('Page.enable');await send('Network.enable');
+  await send('Emulation.setDeviceMetricsOverride',{width:880,height:510,deviceScaleFactor:1,mobile:false});
+  await send('Page.navigate',{url:url+'?second'});
+  await wait(()=>js("document.querySelector('#city')?.dataset.state==='ready'"));
+  if(await field('mode')!=='drive')await press('KeyV');
+  await join();
+  await wait(async()=>await field('peers')==='1');
+  const start=(await peers())[0];
+  assert.equal(start.mode,'drive');
+  await wait(async()=>{
+    const [x,,z]=(await field('camera')).split(',').map(Number);
+    return Math.hypot(x-start.x,z-start.z)>5;
+  });
+  const spawn=(await field('camera')).split(',').map(Number);
+  assert.ok(Math.hypot(spawn[0]-start.x,spawn[2]-start.z)>5);
+  await key('keyDown','KeyW');
+  await wait(async()=>Number(await field('travel'))>8);
+  await key('keyUp','KeyW');await key('keyDown','Space');
+  await wait(async()=>Number(await field('speed'))===0);
+  await key('keyUp','Space');
+  const pose=(await field('camera')).split(',').map(Number);
+  assert.ok(Math.hypot(pose[0]-spawn[0],pose[2]-spawn[2])>6);
+  select(first);
+  await send('Page.bringToFront');
+  await wait(async()=>{const [p]=await peers();return p?.mode==='drive'&&Math.hypot(p.x-pose[0],p.z-pose[2])<.25});
+  if(photo)await photo('convoy08');
+  select(second);await send('Page.bringToFront');await press('KeyV');
+  await wait(async()=>await field('mode')==='street');
+  const throttle=(offline,latency)=>send('Network.emulateNetworkConditions',{offline,latency,downloadThroughput:-1,uploadThroughput:-1});
+  await throttle(false,160);
+  await wait(()=>js("parseInt(document.querySelector('#connected').textContent.split('·').at(-1))>=130"));
+  const slow=await js("document.getElementById('connected').textContent");
+  select(first);await send('Page.bringToFront');
+  await wait(async()=>{const [p]=await peers();return p?.mode==='walk'&&p.parked&&Math.abs(p.parked.x-pose[0])<.04});
+  if(photo)await photo('shared08');
+  select(second);await send('Page.bringToFront');
+  await throttle(true,0);await wait(async()=>await field('network')==='Reconnecting');
+  assert.equal(await field('peers'),'0');
+  await throttle(false,0);await active();
+  await wait(async()=>await field('peers')==='1');
+  assert.equal((await peers())[0].id,start.id);
+  await js("document.querySelector('#connected').click();document.querySelector('#join').click()");
+  await wait(async()=>await field('network')==='Solo');
+  select(first);await send('Page.bringToFront');
+  await wait(async()=>await field('peers')==='0');
+  await js("document.querySelector('#connected').click();document.querySelector('#join').click();document.querySelector('#close').click()");
+  await send('Target.closeTarget',{targetId});
+  console.log('Two players, driving, parking, walking, induced latency, offline/reconnect and leaving passed.',slow);
+};

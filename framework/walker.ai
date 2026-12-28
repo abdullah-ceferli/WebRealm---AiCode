@@ -1,0 +1,10 @@
+# Jacket colour and running speed in metres per second.
+str paint float run
+assert eq len paint 7
+assert starts paint "#"
+assert ge run 1.0
+assert le run 12.0
+new settings object
+put settings "paint" paint
+put settings "run" run
+return settings

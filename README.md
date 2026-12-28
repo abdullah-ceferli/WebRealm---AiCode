@@ -4,7 +4,7 @@ Build HTML apps and playable 2D or 3D browser games with [AICode](https://github
 
 [Release history and roadmap through v2.0](WebRealm%20Updates.html) · Download the HTML file and open it locally for the interactive version.
 
-![Driving along Neftçilər prospekti in WebRealm v0.5](docs/drive.webp)
+![Two players sharing Neftçilər prospekti in WebRealm v0.8](docs/shared.webp)
 
 ## Install from GitHub
 
@@ -39,11 +39,33 @@ To start in Drive, change the last word of the vehicle line in your generated `m
 vehicle "#fa5824" 126 6.8 12 true
 ```
 
-The parameters are a hex paint colour, top speed in km/h (10–200), acceleration in m/s² (1–15), braking in m/s² (2–25) and a boolean for starting in Drive. The simulation uses a fixed 120 Hz step with bounded catch-up. It checks a rotated rectangle against mapped buildings, water, the district boundary and generated trees, lamps and benches. Going off-road slows the car. Low kerbs can be crossed. A collision stops the vehicle and allows you to back away. Traffic, crash damage and traffic rules are outside this release.
+The parameters are a hex paint colour, top speed in km/h (10–200), acceleration in m/s² (1–15), braking in m/s² (2–25) and a boolean for starting in Drive. The simulation uses a fixed 120 Hz step with bounded catch-up. It checks a rotated rectangle against mapped buildings, water, the district boundary and generated trees, lamps and benches. Going off-road slows the car. Low kerbs can be crossed. A collision stops the vehicle and allows you to back away. NPCs slow down for obstacles and crossing pedestrians. Crash damage and traffic signal rules remain outside this release.
 
 ![Street view in WebRealm Terra](docs/baku.webp)
 
-Choose Street for first-person movement. Use WASD or arrow keys to move, drag to look, choose Aerial and use Q/E or the wheel for height. The map has numbered jump points. Use the arrows by the place name to switch viewpoints. Press R to reset, H to hide controls or F to save a PNG. On touchscreens drag on the left to move and on the right to look. A 2D map remains available without WebGL.
+Choose Street for walking. Press C to switch between first-person and follow cameras. Use WASD or arrow keys to move, drag to look, choose Aerial and use Q/E or the wheel for height. The map has numbered jump points. Use the arrows by the place name to switch viewpoints. Press R to reset, H to hide controls or F to save a PNG. On touchscreens drag on the left to move and on the right to look. A 2D map remains available without WebGL.
+
+### Traffic and routes · v0.6
+
+![Driving directions to Xəqani bağı](docs/routes.webp)
+
+**N** opens Route. Choose Drive or Walk, select one of the eight viewpoints on the map or in the list, then start. The next turn and remaining distance track your movement. The map and radar draw the route. A gap beside a pin tells you how far the destination lies from the nearest connected road or path. Use × to end guidance.
+
+Add `traffic 24 40 606` to a one-file city for up to 24 cars, 40 walkers and a repeatable seed. Set either count to zero to disable that group. Limits are 48 and 96, reduced to 14 and 24 on compact devices. The last argument is a whole number from 0 to 4294967295. The info panel can hide local traffic and turn off its collisions. This is a local simulation. Imported roads with `oneway=yes` or `-1` preserve direction. The included extract lacks these tags, so roads are treated as two-way. The router connects ways only at shared vertices.
+
+### On foot · v0.7
+
+![The walking character beside the parked coupe](docs/walking.webp)
+
+Set `player speed 2.4` and `walker "#ee6636" 5.8` to enable the character. The last value sets running speed in m/s, from walking speed up to 12. Use Shift to run or tap Run. V switches between Drive and Street. The car stays where you park it. Walk back and press E to enter, or choose Drive further away to call it to a nearby lane. E also checks in at a viewpoint once per page session, greets a nearby walker or waves. The touch button shows the available action.
+
+### Shared sessions · v0.8
+
+Add `multiplayer 8` for an optional room with eight places. The range is 2–16 and omitting this line disables the endpoint. Open the same server URL in two tabs, then press **M** or tap the info icon and choose **Join** in each tab. The badge shows your player number, room occupancy and measured round trip. Tap it to leave. For another device, run `WebRealm demo --template baku --lan` on trusted Wi-Fi and open its printed address on both devices.
+
+A single Rust host keeps player positions, movement, waves and parked cars in memory. Clients exchange JSON with `POST /_webrealm/room` up to ten times per second, interpolate nearby positions and retry interrupted connections. The server expires silent players after eight seconds. Remote players are visible on the map and in the scene. They can pass through one another. NPC traffic, collisions, routes and check-ins are local to each device. This mode is for trusted local play. It has no accounts, authoritative physics or public matchmaking.
+
+### District data
 
 Terra builds a local 1 km² district from [OpenStreetMap data and attribution](data/README.md). The snapshot contains 598 building features, 198 roads, 429 paths, crossings and plazas, 16 green areas and a section of the waterfront. Five buildings have height tags and 252 have usable level counts. The remaining 341 use estimated heights. The [Maiden Tower](https://www.icherisheher.gov.az/en/activity/historical-reference) has a custom exterior. Street signs, balconies, shop windows and foliage are procedural. This is an approximate exterior model with a finite boundary.
 
@@ -73,9 +95,12 @@ Keep `maps/baku.wr` and `maps/MAP-CREDITS.md`. Only the new `src/main.ai` runs i
 ```text
 new tour array
 push tour call webrealm.view "Neftçilər prospekti" 202.0 -300.0 0.925 0.048 0.925
-set pilot call webrealm.player 2.2 8.0 "both"
+set pilot call webrealm.player 2.2 2.4 "both"
 set scene call webrealm.city "Bakı" "baku.wr" tour pilot 0.92
 put scene "vehicle" call webrealm.vehicle "#fa5824" 126.0 6.8 12.0 true
+put scene "traffic" call webrealm.traffic 24 40 606
+put scene "walker" call webrealm.walker "#ee6636" 5.8
+put scene "multiplayer" call webrealm.multiplayer 8
 return scene
 ```
 
@@ -84,7 +109,7 @@ return scene
 WebRealm dev CityGame
 ```
 
-The `webrealm.vehicle` function is available in the v0.5 package. Its arguments follow the one-file command above. An older project without a vehicle field will open in Street mode. Keep `aicode.json`, `aicode.lock` and the installed snapshot together. After editing shared `framework/*.ai`, run `.\AiCode\aicode.exe update CityGame\src webrealm`. Rebuild the central WebRealm executable for changes under `engine/` or `src/` in this repository. `WebRealm build CityGame` packages the selected map, game sources, pins, installed library and host for offline use.
+The v0.8 package includes `vehicle`, `traffic`, `walker` and `multiplayer` with the arguments described above. An older project without a vehicle field will open in Street mode. Keep `aicode.json`, `aicode.lock` and the installed snapshot together. After editing shared `framework/*.ai`, run `.\AiCode\aicode.exe update CityGame\src webrealm`. Rebuild the central WebRealm executable for changes under `engine/` or `src/` in this repository. `WebRealm build CityGame` packages the selected map, game sources, pins, installed library and host for offline use.
 
 ## Fly a world from one AICode file
 
@@ -260,7 +285,7 @@ WebRealm serve my-game/dist --port 8081
 
 The new `dist` directory contains the current platform's executable, public assets and AICode sources. It can be moved to another compatible machine. From inside it run `.\WebRealm.exe serve` on Windows or `./WebRealm serve` on Linux. Choose `--out FOLDER` to write to another new directory. Both `new` and `build` refuse existing destinations.
 
-The host supports local HTTP and same-origin browser requests. It has no public hosting, multiplayer, TLS, authentication or WebSocket layer. Scripts and styles belong in separate files. Only supported assets in `public/` are served. Keep secrets and databases outside that directory. Project limits are 64 MiB and 2,048 files, with 1 MiB per API file. Keep `/webrealm.js` and `/api/` reserved.
+The host supports local HTTP and same-origin browser requests. It has no public hosting, TLS, authentication or WebSocket layer. Scripts and styles belong in separate files. Only supported assets in `public/` are served. Keep secrets and databases outside that directory. Project limits are 64 MiB and 2,048 files, with 1 MiB per API file. Keep `/webrealm.js` and `/api/` reserved.
 
 SQLite access is disabled until you grant it for a trusted app, for example `WebRealm dev my-game --db scores.db`. The database is relative to the working directory and is excluded from builds. The server supports self-contained AICode modules in `api/`. This release does not resolve package manifests in that directory.
 
@@ -271,8 +296,8 @@ cargo fmt --all -- --check
 cargo test --locked --release
 cargo clippy --release --all-targets --locked -- -D warnings
 cargo build --release --locked
-node --test tests/driving.mjs
+node --test tests/driving.mjs tests/traffic.mjs
 node tests/browser.cjs
 ```
 
-The browser check uses Node 22+ and Chrome with a fresh test profile under `target/`. Set `WEBREALM_CHROME` to the Chrome executable when it is outside the standard Windows install path. The driving tests cover steering, braking, reverse, collisions, lane placement and camera clearance. The browser test exercises driving with keyboard and multi-touch controls, measures fixture clearance, checks the eight city viewpoints and photo export, checks rendered pixels, emulates phone touch and rotation in Chrome, exercises all four starters, checks binary terrain streaming and tile eviction and writes screenshots under `target/`. Physical Android and iOS device checks are separate.
+The browser check uses Node 22+ and Chrome with a fresh test profile under `target/`. Set `WEBREALM_CHROME` to the Chrome executable when it is outside the standard Windows install path. The driving tests cover steering, braking, reverse, collisions, lane placement and camera clearance. The browser test exercises driving with keyboard and multi-touch controls, measures fixture clearance, checks the eight city viewpoints and photo export, checks rendered pixels, emulates phone touch and rotation in Chrome, exercises all four starters, checks binary terrain streaming and tile eviction and writes screenshots under `target/`. The district checks cover both networks across all viewpoint pairs, traffic, walking, parking and a second browser tab with induced latency and offline recovery. Physical Android and iOS device checks are separate.

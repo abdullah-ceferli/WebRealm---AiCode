@@ -21,10 +21,16 @@
     <button id="map"><svg viewBox="0 0 24 24"><path d="M2 6l7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15m6-12v15"/></svg>Map</button>
   </nav>
   <div class="actions">
+    <button class="panel" id="route" title="Plan route (N)" aria-label="Plan route"><svg viewBox="0 0 24 24"><path d="M20 4 4 11l7 2 2 7z"/></svg><span>Route</span></button>
     <button class="panel" id="photo" title="Save a PNG (F)" aria-label="Save a photo"><svg viewBox="0 0 24 24"><path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/></svg></button>
     <button class="panel" id="help" title="Controls and map details" aria-label="Controls and map details"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.4"/></svg></button>
   </div>
 </header>
+<button class="panel" id="connected" aria-label="Multiplayer status and settings" hidden></button>
+<div id="guidance" class="panel" hidden>
+  <strong id="turnIcon"></strong><div><b id="turnText"></b><span id="remaining"></span></div>
+  <button id="cancelRoute" aria-label="End route">×</button>
+</div>
 <div id="position">
   <button class="panel" id="radar" title="Open map" aria-label="Open map"><canvas id="mini" width="240" height="240"></canvas></button>
   <div class="panel picker">
@@ -40,6 +46,11 @@
     <button id="respawn" title="Reset (R)" aria-label="Reset car on road"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg></button>
   </div>
 </div>
+<div id="onStreet" class="panel" hidden>
+  <button id="act" title="Interact (E)">Wave</button>
+  <button id="run" aria-pressed="false" title="Toggle running">Run</button>
+  <button id="look" title="Change camera (C)" aria-label="Change camera"><svg viewBox="0 0 24 24"><path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+</div>
 <div id="pedals" aria-label="Driving controls">
   <div>
     <button data-key="ArrowLeft" aria-label="Steer left"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></button>
@@ -54,10 +65,28 @@
 <div id="notice" class="panel" hidden></div>
 <div class="credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · ODbL</div>
 <div id="loading" class="panel">Drawing the district…</div>
+<dialog id="plan" aria-labelledby="planTitle" class="panel">
+  <div class="routeHead"><h2 id="planTitle">Plan a route</h2><button id="dismiss" aria-label="Close">×</button></div>
+  <div class="itinerary">
+    <canvas id="previewMap" width="780" height="780" aria-label="Route preview"></canvas>
+    <div class="destinations">
+      <div class="methods"><button id="byCar">Drive</button><button id="onFoot">Walk</button></div>
+      <div id="places"></div>
+    </div>
+  </div>
+  <div class="routeFoot"><div aria-live="polite"><b id="destination"></b><span id="summary"></span></div><button id="startRoute">Start route</button></div>
+</dialog>
 <dialog id="about" class="panel">
-  <small>WebRealm Terra · v0.5</small><h2>Explore the district</h2>
+  <small>WebRealm Terra · v0.8</small><h2>Explore the district</h2>
+  <div id="session" hidden>
+    <div><b>Multiplayer · <span id="capacity"></span> players</b><span id="sessionState">Solo</span></div>
+    <button id="join">Join</button>
+  </div>
   <p id="facts"></p>
+  <label id="trafficOption" hidden><input type="checkbox" id="trafficToggle" checked> Simulate local traffic and pedestrians</label>
+  <p>Choose Route or press N for directions to a viewpoint. Pins beyond a connected road show the distance from the nearest access point.</p>
   <p id="driveHelp">Choose Drive or press V. Use W to accelerate, A and D to steer, S to brake and reverse, or Space to stop. C changes camera distance. On mobile, hold the left and right arrows to steer and the up and down arrows for pedals.</p>
+  <p id="walkHelp">Street or V parks your car. Shift runs, C changes the view and E lets you check in, greet a walker, wave or get back in. Drive calls your car to a lane if you walk away.</p>
   <p>Drag to look around. Use WASD or the arrow keys to move. In Aerial view use Q and E to descend and climb, or scroll to change altitude. Select a point on the map to go there.</p>
   <p>On touchscreens, drag on the left to move and on the right to look. The arrows beside the place name change viewpoints.</p>
   <p>Press F to save a photo, H to hide or show controls, and R to return to the current viewpoint.</p>

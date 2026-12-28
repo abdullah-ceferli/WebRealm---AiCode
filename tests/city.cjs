@@ -30,6 +30,22 @@ module.exports=async({baku,js,send,size,wait,capture,key,sleep,touch,tap})=>{
   assert.equal(audit.views,8);
   assert.deepEqual(audit.blocked,[]);
   assert.ok(audit.trees>100 && audit.lamps>50 && audit.clearance>=.61999);
+  const actors=()=>js("import('/city.js').then(m=>m.inspectTraffic())");
+  await wait(async()=>{const list=await actors();return list.some(a=>a.walk && a.travel>.1)&&list.some(a=>!a.walk && a.travel>.1)});
+  await press('KeyN');
+  await js("document.querySelector('#places button:nth-child(6)').click()");
+  assert.equal(await js("document.querySelector('#places button[aria-pressed=true]').textContent.slice(1)"),'Xəqani bağı');
+  await js("document.querySelector('#startRoute').click()");
+  await wait(async()=>await value('route')==='6');
+  await js("document.querySelector('#cancelRoute').click()");
+  assert.equal(await value('route'),undefined);
+  await js("document.querySelector('#help').click();document.querySelector('#trafficToggle').click()");
+  assert.equal((await actors()).length,0);
+  await js("document.querySelector('#trafficToggle').click();document.querySelector('#close').click()");
+  assert.ok((await actors()).length>10);
+  await press('KeyC');await wait(async()=>await value('view')==='first');
+  await press('KeyC');await wait(async()=>await value('view')==='follow');
+  await press('KeyE');await wait(async()=>await value('visits')==='1');
   const initial=await value('camera');
   await key('keyDown','KeyW');await wait(async()=>await value('camera')!==initial);
   await key('keyUp','KeyW');await press('KeyR');
@@ -51,6 +67,12 @@ module.exports=async({baku,js,send,size,wait,capture,key,sleep,touch,tap})=>{
     const {DistrictPhysics}=await import('/driving.js');
     const {features,fixtures,points,benches}=inspectDistrict();
     const physics=new DistrictPhysics(features,[...fixtures,...benches]);
+    const {Network}=await import('/navigation.js');
+    const roads=new Network(features),paths=new Network(features,true);
+    physics.mainRoads=roads.mainRoads();
+    for(const p of points)for(const q of points){
+      if(!paths.route(p,q,true)||!roads.route(physics.lane(p.x,p.z,p.yaw),q,true))throw Error('Missing route '+p.name+' to '+q.name);
+    }
     return points.map(p=>{
       const v=physics.lane(p.x,p.z,p.yaw);
       return v && !physics.hit(v.x,v.z,v.yaw) ? v : null;
@@ -73,6 +95,13 @@ module.exports=async({baku,js,send,size,wait,capture,key,sleep,touch,tap})=>{
   await capture('coupe');
   assert.equal(await js("document.querySelector('#world').getContext('webgl').getError()"),0);
   await press('KeyV');assert.equal(await value('mode'),'street');
+  assert.ok(await value('parked'));
+  await press('KeyE');await wait(async()=>await value('mode')==='drive');
+  await wait(async()=>await value('camera')===start);
+  await press('KeyV');
+  await key('keyDown','ShiftLeft');await key('keyDown','KeyW');
+  await wait(async()=>await value('gait')==='run');
+  await key('keyUp','KeyW');await key('keyUp','ShiftLeft');
   await send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});
   const phone=async(width,height)=>{
     await send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:true});
@@ -84,6 +113,10 @@ module.exports=async({baku,js,send,size,wait,capture,key,sleep,touch,tap})=>{
   await phone(390,844);
   await send('Page.navigate',{url:baku+'?touch'});
   await wait(()=>js("location.search==='?touch' && document.querySelector('#city')?.dataset.state==='ready'"));
+  assert.ok((await actors()).length<=38);
+  await tap('route');await wait(()=>js("document.getElementById('plan').open"));
+  await tap('byCar');await tap('startRoute');await wait(async()=>await value('mode')==='drive');
+  await tap('cancelRoute');await tap('street');
   await tap('next');assert.equal(await js("document.querySelector('#name').textContent"),'Nizami küçəsi');await capture("city-phone");
   const switchTo=async mode=>{await tap(mode);await wait(async()=>await value('mode')===mode)};
   await switchTo('aerial');

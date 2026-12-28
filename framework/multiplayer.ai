@@ -1,0 +1,5 @@
+# Maximum players in the optional shared session on this server.
+int capacity
+assert ge capacity 2
+assert le capacity 16
+return capacity

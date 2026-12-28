@@ -81,6 +81,13 @@ fn expand(source: &str) -> Result<(String, Vec<usize>)> {
             ["controls", mode @ ("keyboard" | "mobile")] => {
                 format!("put wrscene \"controls\" \"{mode}\"")
             }
+            ["multiplayer", limit] => format!(r#"put wrscene "multiplayer" {limit}"#),
+            ["walker", paint, run] => format!(
+                "new wrwalker{i} object\nput wrwalker{i} \"paint\" {paint}\nput wrwalker{i} \"run\" {run}\nput wrscene \"walker\" wrwalker{i}"
+            ),
+            ["traffic", cars, walkers, seed] => format!(
+                "new wrtraffic{i} object\nput wrtraffic{i} \"cars\" {cars}\nput wrtraffic{i} \"walkers\" {walkers}\nput wrtraffic{i} \"seed\" {seed}\nput wrscene \"traffic\" wrtraffic{i}"
+            ),
             ["vehicle", paint, limit, acceleration, braking, start] => format!(
                 "new wrcar{i} object\nput wrcar{i} \"paint\" {paint}\nput wrcar{i} \"limit\" {limit}\nput wrcar{i} \"acceleration\" {acceleration}\nput wrcar{i} \"braking\" {braking}\nput wrcar{i} \"start\" {start}\nput wrscene \"vehicle\" wrcar{i}"
             ),
@@ -98,7 +105,8 @@ fn expand(source: &str) -> Result<(String, Vec<usize>)> {
             }
             [
                 "world" | "player" | "sun" | "terrain" | "camera" | "controls" | "waypoint"
-                | "vehicle" | "view" | "game" | "import" | "return",
+                | "multiplayer" | "walker" | "traffic" | "vehicle" | "view" | "game" | "import"
+                | "return",
                 ..,
             ] => return Err(error("Invalid WebRealm command or arguments").into()),
             _ => line.to_owned(),
@@ -199,6 +207,32 @@ fn validate(mut cfg: Value) -> Result<Value> {
     }
     if cfg.get("points").is_none() {
         cfg["points"] = json!([]);
+    }
+    if let Some(room) = cfg.get("multiplayer")
+        && !room.as_u64().is_some_and(|v| (2..=16).contains(&v))
+    {
+        return Err("Expected a multiplayer capacity of 2 to 16 players".into());
+    }
+    if let Some(person) = cfg.get("walker")
+        && (!person["paint"].as_str().is_some_and(|p| {
+            p.len() == 7 && p.starts_with('#') && p[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        }) || !person["run"]
+            .as_f64()
+            .is_some_and(|v| (cfg["speed"].as_f64().unwrap()..=12.).contains(&v)))
+    {
+        return Err(
+            "Expected walker paint #RRGGBB and run speed from walking speed to 12 m/s".into(),
+        );
+    }
+    if let Some(traffic) = cfg.get("traffic") {
+        for (field, max) in [("cars", 48), ("walkers", 96), ("seed", u32::MAX as u64)] {
+            if !traffic[field].as_u64().is_some_and(|value| value <= max) {
+                return Err(format!(
+                    "Expected traffic {field} between 0 and {max} as a whole number"
+                )
+                .into());
+            }
+        }
     }
     if let Some(car) = cfg.get("vehicle") {
         let range = |field: &str, lo: f64, hi: f64| {
@@ -320,8 +354,15 @@ impl World {
         } else {
             None
         };
-        if config.get("vehicle").is_some() {
-            return Err("Vehicles require a WRC1 city map".into());
+        if config.get("multiplayer").is_some()
+            || config.get("walker").is_some()
+            || config.get("vehicle").is_some()
+            || config.get("traffic").is_some()
+        {
+            return Err(
+                "Vehicles, traffic, walking characters and multiplayer require a WRC1 city map"
+                    .into(),
+            );
         }
         Ok(Self {
             size: config["size"].as_i64().unwrap() as i32,
@@ -376,6 +417,12 @@ impl World {
         if self.config.get("city").is_some() {
             return Some(match path {
                 "/index.html" => Bytes::from_static(include_bytes!("../engine/city.html")),
+                "/navigation.js" => Bytes::from_static(include_bytes!("../engine/navigation.js")),
+                "/traffic.js" => Bytes::from_static(include_bytes!("../engine/traffic.js")),
+                "/room.js" => Bytes::from_static(include_bytes!("../engine/room.js")),
+                "/foot.js" => Bytes::from_static(include_bytes!("../engine/foot.js")),
+                "/actors.js" => Bytes::from_static(include_bytes!("../engine/actors.js")),
+                "/routes.js" => Bytes::from_static(include_bytes!("../engine/routes.js")),
                 "/driving.js" => Bytes::from_static(include_bytes!("../engine/driving.js")),
                 "/coupe.js" => Bytes::from_static(include_bytes!("../engine/coupe.js")),
                 "/city.js" => Bytes::from_static(include_bytes!("../engine/city.js")),

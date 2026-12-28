@@ -45,6 +45,34 @@ module.exports=async({baku,js,send,size,wait,capture,key,sleep,touch,tap})=>{
   HTMLAnchorElement.prototype.click=function(){window.shot.file=this.download};true`);
   await press('KeyF');
   await wait(()=>js("window.shot?.mime==='image/png'&&window.shot.bytes>50000&&window.shot.file?.endsWith('.png')"));
+  // All of the map's driving starts must be reachable and collision free.
+  const lanes=await js(`(async()=>{
+    const {inspectDistrict}=await import('/city.js');
+    const {DistrictPhysics}=await import('/driving.js');
+    const {features,fixtures,points,benches}=inspectDistrict();
+    const physics=new DistrictPhysics(features,[...fixtures,...benches]);
+    return points.map(p=>{
+      const v=physics.lane(p.x,p.z,p.yaw);
+      return v && !physics.hit(v.x,v.z,v.yaw) ? v : null;
+    });
+  })()`);
+  assert.ok(lanes.length===8 && lanes.every(Boolean));
+  await press('KeyV');await wait(async()=>await value('mode')==='drive');
+  await wait(async()=>await value('speed')==='0.000');
+  const start=await value('camera');
+  await key('keyDown','KeyW');await wait(async()=>Number(await value('speed'))>2);
+  await key('keyDown','KeyD');
+  await wait(async()=> (await value('camera')).split(',')[3]!==start.split(',')[3]);
+  await key('keyUp','KeyD');await key('keyUp','KeyW');
+  await key('keyDown','Space');await wait(async()=>Number(await value('speed'))===0);
+  await key('keyUp','Space');
+  await key('keyDown','KeyS');await wait(async()=>Number(await value('speed'))<0);
+  await key('keyUp','KeyS');await press('KeyC');
+  await wait(async()=>await value('chase')==='far');
+  await press('KeyR');await wait(async()=>await value('camera')===start);
+  await capture('coupe');
+  assert.equal(await js("document.querySelector('#world').getContext('webgl').getError()"),0);
+  await press('KeyV');assert.equal(await value('mode'),'street');
   await send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});
   const phone=async(width,height)=>{
     await send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:true});
@@ -64,7 +92,20 @@ module.exports=async({baku,js,send,size,wait,capture,key,sleep,touch,tap})=>{
   await wait(async()=>await value('camera')!==before);await touch('touchEnd');
   await switchTo('map');
   await phone(844,390);await switchTo('street');
+  await switchTo('drive');
+  const pad=async k=>js(`(()=>{const b=document.querySelector('[data-key="Arrow'+${JSON.stringify(k)}+'"]');
+    const r=b.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+  const up=await pad('Up'),right=await pad('Right');
+  await touch('touchStart',{...up,id:0},{...right,id:1});
+  await wait(async()=>Number(await value('speed'))>1);
+  assert.equal(await js("document.querySelectorAll('#pedals .held').length"),2);
+  await touch('touchEnd');
+  await wait(()=>js("!document.querySelector('#pedals .held')"));
+  await tap('respawn');await wait(async()=>Number(await value('speed'))===0);
+  await tap('chase');await wait(async()=>await value('chase')==='far');
+  await phone(568,320);await phone(320,568);
+  await switchTo('street');
   await phone(568,320);await phone(320,568);
   await send("Emulation.setTouchEmulationEnabled",{enabled:false});
-  console.log('Bakı desktop, photos, road clearance, touch, map and rotation passed.');
+  console.log('Bakı driving, steering, braking, reverse, photos, road clearance, touch, map and rotation passed.');
 };

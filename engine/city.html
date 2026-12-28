@@ -15,6 +15,7 @@
     <div><h1 id="title">Bakı</h1><small>Terra &nbsp; / &nbsp; 1 km²</small></div>
   </div>
   <nav class="panel" aria-label="View">
+    <button id="drive" title="Drive (V)"><svg viewBox="0 0 24 24"><path d="m4 10 2.3-5h11.4l2.3 5 1 2v6H3v-6zM4 10h16M6 14h2m8 0h2M5 18v2m14-2v2"/></svg>Drive</button>
     <button id="street"><svg viewBox="0 0 24 24"><path d="M8 3 3 21m13-18 5 18M12 4v3m0 4v2m0 4v3"/></svg>Street</button>
     <button id="aerial"><svg viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>Aerial</button>
     <button id="map"><svg viewBox="0 0 24 24"><path d="M2 6l7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15m6-12v15"/></svg>Map</button>
@@ -31,13 +32,32 @@
     <div class="arrows"><button id="prev" aria-label="Previous viewpoint">‹</button><button id="next" aria-label="Next viewpoint">›</button></div>
   </div>
 </div>
+<div id="instruments" class="panel">
+  <div class="dial"><b id="speed">0</b><small>km/h</small><strong id="gear">N</strong></div>
+  <div id="scale"><div id="needle"></div></div>
+  <div class="car-actions">
+    <button id="chase" title="Camera distance (C)" aria-label="Change chase camera"><svg viewBox="0 0 24 24"><path d="m5 11 7-7 7 7m-14 8 7-7 7 7"/></svg></button>
+    <button id="respawn" title="Reset (R)" aria-label="Reset car on road"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg></button>
+  </div>
+</div>
+<div id="pedals" aria-label="Driving controls">
+  <div>
+    <button data-key="ArrowLeft" aria-label="Steer left"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></button>
+    <button data-key="ArrowRight" aria-label="Steer right"><svg viewBox="0 0 24 24"><path d="m9 4 8 8-8 8"/></svg></button>
+  </div>
+  <div>
+    <button data-key="ArrowDown" aria-label="Brake and reverse"><svg viewBox="0 0 24 24"><path d="m4 8 8 8 8-8"/></svg></button>
+    <button data-key="ArrowUp" aria-label="Accelerate"><svg viewBox="0 0 24 24"><path d="m4 16 8-8 8 8"/></svg></button>
+  </div>
+</div>
 <div class="panel" id="guide"></div>
 <div id="notice" class="panel" hidden></div>
 <div class="credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · ODbL</div>
 <div id="loading" class="panel">Drawing the district…</div>
 <dialog id="about" class="panel">
-  <small>WebRealm Terra · v0.4</small><h2>Explore the district</h2>
+  <small>WebRealm Terra · v0.5</small><h2>Explore the district</h2>
   <p id="facts"></p>
+  <p id="driveHelp">Choose Drive or press V. Use W to accelerate, A and D to steer, S to brake and reverse, or Space to stop. C changes camera distance. On mobile, hold the left and right arrows to steer and the up and down arrows for pedals.</p>
   <p>Drag to look around. Use WASD or the arrow keys to move. In Aerial view use Q and E to descend and climb, or scroll to change altitude. Select a point on the map to go there.</p>
   <p>On touchscreens, drag on the left to move and on the right to look. The arrows beside the place name change viewpoints.</p>
   <p>Press F to save a photo, H to hide or show controls, and R to return to the current viewpoint.</p>

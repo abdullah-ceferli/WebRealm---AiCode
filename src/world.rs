@@ -81,6 +81,9 @@ fn expand(source: &str) -> Result<(String, Vec<usize>)> {
             ["controls", mode @ ("keyboard" | "mobile")] => {
                 format!("put wrscene \"controls\" \"{mode}\"")
             }
+            ["vehicle", paint, limit, acceleration, braking, start] => format!(
+                "new wrcar{i} object\nput wrcar{i} \"paint\" {paint}\nput wrcar{i} \"limit\" {limit}\nput wrcar{i} \"acceleration\" {acceleration}\nput wrcar{i} \"braking\" {braking}\nput wrcar{i} \"start\" {start}\nput wrscene \"vehicle\" wrcar{i}"
+            ),
             ["view", x, z, yaw, pitch, aerial, _, ..] => format!(
                 "new wrview{i} object\nput wrview{i} \"x\" {x}\nput wrview{i} \"z\" {z}\nput wrview{i} \"yaw\" {yaw}\nput wrview{i} \"pitch\" {pitch}\nput wrview{i} \"aerial\" {aerial}\nput wrview{i} \"name\" {}\npush wrviews wrview{i}\nput wrscene \"views\" wrviews",
                 tail(6)
@@ -95,7 +98,7 @@ fn expand(source: &str) -> Result<(String, Vec<usize>)> {
             }
             [
                 "world" | "player" | "sun" | "terrain" | "camera" | "controls" | "waypoint"
-                | "view" | "game" | "import" | "return",
+                | "vehicle" | "view" | "game" | "import" | "return",
                 ..,
             ] => return Err(error("Invalid WebRealm command or arguments").into()),
             _ => line.to_owned(),
@@ -196,6 +199,20 @@ fn validate(mut cfg: Value) -> Result<Value> {
     }
     if cfg.get("points").is_none() {
         cfg["points"] = json!([]);
+    }
+    if let Some(car) = cfg.get("vehicle") {
+        let range = |field: &str, lo: f64, hi: f64| {
+            car[field].as_f64().is_some_and(|v| (lo..=hi).contains(&v))
+        };
+        if !car["paint"].as_str().is_some_and(|s| {
+            s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        }) || !range("limit", 10., 200.)
+            || !range("acceleration", 1., 15.)
+            || !range("braking", 2., 25.)
+            || !car["start"].is_boolean()
+        {
+            return Err("Expected vehicle paint #RRGGBB, 10–200 km/h, acceleration 1–15, braking 2–25 and true/false".into());
+        }
     }
     if let Some(views) = cfg.get("views") {
         let angle = |v: &Value, limit: f64| v.as_f64().is_some_and(|a| a.abs() <= limit);
@@ -303,6 +320,9 @@ impl World {
         } else {
             None
         };
+        if config.get("vehicle").is_some() {
+            return Err("Vehicles require a WRC1 city map".into());
+        }
         Ok(Self {
             size: config["size"].as_i64().unwrap() as i32,
             seed: config["seed"].as_u64().unwrap() as u32,
@@ -356,6 +376,8 @@ impl World {
         if self.config.get("city").is_some() {
             return Some(match path {
                 "/index.html" => Bytes::from_static(include_bytes!("../engine/city.html")),
+                "/driving.js" => Bytes::from_static(include_bytes!("../engine/driving.js")),
+                "/coupe.js" => Bytes::from_static(include_bytes!("../engine/coupe.js")),
                 "/city.js" => Bytes::from_static(include_bytes!("../engine/city.js")),
                 "/city.css" => Bytes::from_static(include_bytes!("../engine/city.css")),
                 "/buildings.js" => Bytes::from_static(include_bytes!("../engine/buildings.js")),

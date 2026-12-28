@@ -164,7 +164,7 @@ function lamp(g,x,z){
   g.box(x,6.46,z,.092,.28,.092,col);
 }
 
-export function streets(mesh,city,blocks,compact){
+export function streets(mesh,city,blocks,compact,benches=[]){
   const crowns=[new Geometry(),new Geometry()],props=new Geometry(),r=random(9348);
   const parks=city.filter(f=>f.kind===5),roads=city.filter(f=>f.kind===2||f.kind===3);
   const max=mesh.gl.getParameter(mesh.gl.MAX_TEXTURE_SIZE);
@@ -250,6 +250,9 @@ export function streets(mesh,city,blocks,compact){
         const samples=[-1,0,1].map(i=>at(s+i,d));
         if(samples.some(([x,,z])=>blocked(x,z)))continue;
         const [x,,z]=samples[1];
+        for(const offset of [-.72,0,.72]){
+          benches.push({x:x+dx*offset,z:z+dz*offset,radius:.46,label:'Bench'});
+        }
         const plank=(o,y,w,h,color)=>{
           const a=s-1,b=s+1,k=d+o;
           props.quad(at(a,k,y),at(b,k,y),at(b,k,y+h),at(a,k,y+h),color);

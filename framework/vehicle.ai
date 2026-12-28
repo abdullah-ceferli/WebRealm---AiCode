@@ -1,0 +1,17 @@
+# Top speed in km/h. Acceleration and braking in metres per second squared.
+str paint float limit float acceleration float braking bool driving
+assert eq len paint 7
+assert starts paint "#"
+assert ge limit 10.0
+assert le limit 200.0
+assert ge acceleration 1.0
+assert le acceleration 15.0
+assert ge braking 2.0
+assert le braking 25.0
+new settings object
+put settings "paint" paint
+put settings "limit" limit
+put settings "acceleration" acceleration
+put settings "braking" braking
+put settings "start" driving
+return settings

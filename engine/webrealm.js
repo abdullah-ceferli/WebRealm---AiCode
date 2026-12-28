@@ -282,11 +282,11 @@ export class Geometry {
 }
 
 export class Mesh extends Geometry {
-  constructor(canvas) {
+  constructor(canvas,{stencil=false}={}) {
     super(65536);
     this.canvas = canvas;
     const gl = this.gl = canvas.getContext('webgl', {
-      antialias: true, alpha: true, premultipliedAlpha: false
+      antialias: true, alpha: true, premultipliedAlpha: false, stencil
     });
     if (!gl) throw new Error('WebGL unavailable');
     this.init();
@@ -307,12 +307,11 @@ export class Mesh extends Geometry {
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    for (const [name, count, offset] of [['position',3,0],['color',3,3],['normal',3,6],['uv',2,9]]) {
-      const id = gl.getAttribLocation(program, name);
-      gl.enableVertexAttribArray(id);
-      gl.vertexAttribPointer(id, count, gl.FLOAT, false, stride*4, offset*4);
-    }
+    this.geometryBuffer=gl.createBuffer();
+    this.actorBuffer=gl.createBuffer();
+    this.attributes=[['position',3,0],['color',3,3],['normal',3,6],['uv',2,9]]
+      .map(([name,count,offset])=>[gl.getAttribLocation(program,name),count,offset]);
+    this.bindGeometry(this.geometryBuffer);
     this.u = {};
     for (const name of ['eye','view','lens','depth','sun','sunlight','ambient','plane',
                         'shade','shadow','fogColor','shadowColor','textured','image','detail','useDetail']) {
@@ -320,6 +319,7 @@ export class Mesh extends Geometry {
     }
     gl.uniform1i(this.u.image, 0);
     gl.uniform1i(this.u.detail, 1);
+    this.stencil=gl.getParameter(gl.STENCIL_BITS)>0;
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     // WebGL requires a complete sampler even for untextured draw calls.
@@ -331,6 +331,14 @@ export class Mesh extends Geometry {
     gl.activeTexture(gl.TEXTURE0);
     for (const map of this.maps) this.upload(map);
     if (this.staticScene) gl.bufferData(gl.ARRAY_BUFFER,this.staticScene.data,gl.STATIC_DRAW);
+  }
+  bindGeometry(buffer) {
+    const gl=this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+    for(const [id,count,offset] of this.attributes){
+      gl.enableVertexAttribArray(id);
+      gl.vertexAttribPointer(id,count,gl.FLOAT,false,stride*4,offset*4);
+    }
   }
   texture(source, {repeat=false,anisotropy=1}={}) {
     const w = source.naturalWidth ?? source.width, h = source.naturalHeight ?? source.height;
@@ -401,11 +409,29 @@ export class Mesh extends Geometry {
     this.staticScene={data:this.pack(),batches:this.batches.slice()};
     gl.bufferData(gl.ARRAY_BUFFER,this.staticScene.data,gl.STATIC_DRAW);
     this.data=new Float32Array(65536);
+    this.batches=[];
     this.used=0;
   }
-  replay() {
+  // Draw moving geometry over the retained world without replacing its GPU
+  // buffer. The second buffer uses the same view and the same depth test.
+  drawActors() {
+    if(!this.staticScene)throw new Error('Call retain before drawActors');
+    const gl=this.gl;
+    this.bindGeometry(this.actorBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER,this.data.subarray(0,this.used),gl.STREAM_DRAW);
+    if(this.shadows){
+      // Actor shadows blend into the opaque world already in the depth buffer.
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthFunc(gl.LESS);
+    }
+    this.drawBatches(this.batches,this.shadows,this.stencil);
+    if(this.shadows){gl.disable(gl.BLEND);gl.depthFunc(gl.LEQUAL)}
+    this.bindGeometry(this.geometryBuffer);
+  }
+  replay(castShadows=this.shadows) {
     if(!this.staticScene)throw new Error('Call retain before replay');
-    this.drawBatches(this.staticScene.batches);
+    this.drawBatches(this.staticScene.batches,castShadows);
   }
   end() {
     const gl=this.gl;
@@ -413,11 +439,20 @@ export class Mesh extends Geometry {
     gl.bufferData(gl.ARRAY_BUFFER, this.data.subarray(0,this.used), gl.DYNAMIC_DRAW);
     this.drawBatches(this.batches);
   }
-  drawBatches(batches) {
+  drawBatches(batches,castShadows=this.shadows,mask=false) {
     const gl=this.gl,u=this.u;
     // Project casters before the opaque pass. Depth resolves the silhouette
     // once, so overlapping faces do not darken the same shadow repeatedly.
-    for (let pass=this.shadows?1:0; pass>=0; pass--) {
+    for (let pass=castShadows?1:0; pass>=0; pass--) {
+      if(pass && mask){
+        // Every shadowed sample is tinted once even if many projected faces
+        // overlap. Do not write the shadow plane into the opaque depth buffer.
+        gl.clear(gl.STENCIL_BUFFER_BIT);
+        gl.enable(gl.STENCIL_TEST);
+        gl.stencilFunc(gl.EQUAL,0,0xff);
+        gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);
+        gl.depthMask(false);
+      }
       gl.uniform1i(u.shadow,pass);
       for (const batch of batches) {
         if (pass && !batch.cast) continue;
@@ -431,6 +466,10 @@ export class Mesh extends Geometry {
         }
         gl.bindTexture(gl.TEXTURE_2D,batch.map?.handle ?? this.white);
         gl.drawArrays(gl.TRIANGLES,batch.first,batch.count);
+      }
+      if(pass && mask){
+        gl.disable(gl.STENCIL_TEST);
+        gl.depthMask(true);
       }
     }
   }

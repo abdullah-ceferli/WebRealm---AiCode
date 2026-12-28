@@ -2,9 +2,9 @@
 
 Build HTML apps and playable 2D or 3D browser games with [AICode](https://github.com/abdullah-ceferli/AiCode). One Rust executable includes the server, AICode 2.0 runtime, browser module and four editable starters.
 
-[Release history and roadmap through v1.0](WebRealm%20Updates.html) · Download the HTML file and open it locally for the interactive version.
+[Release history and roadmap through v2.0](WebRealm%20Updates.html) · Download the HTML file and open it locally for the interactive version.
 
-![Neftçilər prospekti in WebRealm Terra](docs/baku.webp)
+![Driving along Neftçilər prospekti in WebRealm v0.5](docs/drive.webp)
 
 ## Install from GitHub
 
@@ -20,7 +20,7 @@ From a clone, use `cargo install --locked --path . --bin WebRealm`. Make sure Ca
 
 Open the printed URL, usually <http://127.0.0.1:8080/>. Press Ctrl+C to stop. For a free port use `WebRealm demo --port 0`.
 
-## Walk through central Bakı
+## Drive through central Bakı
 
 ```sh
 WebRealm demo --template baku
@@ -31,7 +31,19 @@ WebRealm dev my-baku
 
 Run the first command for an instant preview. Stop it with Ctrl+C before running the remaining commands. `WebRealm new my-baku --template baku` creates the same standalone starter. Its [main.ai](engine/baku.ai) sets the map, player, sunlight and eight viewpoints. A `view X Z YAW PITCH AERIAL_YAW "Name"` line uses metres east and north of the centre and angles in radians. The first view is the starting point.
 
-Use WASD or arrow keys to move, drag to look, choose Aerial and use Q/E or the wheel for height. The map has numbered jump points. Use the arrows by the place name to switch viewpoints. Press R to reset, H to hide controls or F to save a PNG. On touchscreens drag on the left to move and on the right to look. A 2D map remains available without WebGL.
+Choose **Drive** or press **V**. A lane near the current viewpoint becomes the starting spot. W accelerates, A/D steer and S brakes. Hold S after stopping to reverse. Space stops the car without reversing. Use the arrow keys as an alternative to WASD. Press C for a second camera distance and R to reset on the road near the selected viewpoint. Drag the camera to look around. On a touchscreen hold the steering and pedal arrows together.
+
+To start in Drive, change the last word of the vehicle line in your generated `main.ai` to `true`.
+
+```text
+vehicle "#fa5824" 126 6.8 12 true
+```
+
+The parameters are a hex paint colour, top speed in km/h (10–200), acceleration in m/s² (1–15), braking in m/s² (2–25) and a boolean for starting in Drive. The simulation uses a fixed 120 Hz step with bounded catch-up. It checks a rotated rectangle against mapped buildings, water, the district boundary and generated trees, lamps and benches. Going off-road slows the car. Low kerbs can be crossed. A collision stops the vehicle and allows you to back away. Traffic, crash damage and traffic rules are outside this release.
+
+![Street view in WebRealm Terra](docs/baku.webp)
+
+Choose Street for first-person movement. Use WASD or arrow keys to move, drag to look, choose Aerial and use Q/E or the wheel for height. The map has numbered jump points. Use the arrows by the place name to switch viewpoints. Press R to reset, H to hide controls or F to save a PNG. On touchscreens drag on the left to move and on the right to look. A 2D map remains available without WebGL.
 
 Terra builds a local 1 km² district from [OpenStreetMap data and attribution](data/README.md). The snapshot contains 598 building features, 198 roads, 429 paths, crossings and plazas, 16 green areas and a section of the waterfront. Five buildings have height tags and 252 have usable level counts. The remaining 341 use estimated heights. The [Maiden Tower](https://www.icherisheher.gov.az/en/activity/historical-reference) has a custom exterior. Street signs, balconies, shop windows and foliage are procedural. This is an approximate exterior model with a finite boundary.
 
@@ -62,7 +74,9 @@ Keep `maps/baku.wr` and `maps/MAP-CREDITS.md`. Only the new `src/main.ai` runs i
 new tour array
 push tour call webrealm.view "Neftçilər prospekti" 202.0 -300.0 0.925 0.048 0.925
 set pilot call webrealm.player 2.2 8.0 "both"
-return call webrealm.city "Bakı" "baku.wr" tour pilot 0.92
+set scene call webrealm.city "Bakı" "baku.wr" tour pilot 0.92
+put scene "vehicle" call webrealm.vehicle "#fa5824" 126.0 6.8 12.0 true
+return scene
 ```
 
 ```powershell
@@ -70,7 +84,7 @@ return call webrealm.city "Bakı" "baku.wr" tour pilot 0.92
 WebRealm dev CityGame
 ```
 
-Keep `aicode.json`, `aicode.lock` and the installed snapshot together. After editing shared `framework/*.ai`, run `.\AiCode\aicode.exe update CityGame\src webrealm`. Rebuild the central WebRealm executable for changes under `engine/` or `src/` in this repository. `WebRealm build CityGame` packages the selected map, game sources, pins, installed library and host for offline use.
+The `webrealm.vehicle` function is available in the v0.5 package. Its arguments follow the one-file command above. An older project without a vehicle field will open in Street mode. Keep `aicode.json`, `aicode.lock` and the installed snapshot together. After editing shared `framework/*.ai`, run `.\AiCode\aicode.exe update CityGame\src webrealm`. Rebuild the central WebRealm executable for changes under `engine/` or `src/` in this repository. `WebRealm build CityGame` packages the selected map, game sources, pins, installed library and host for offline use.
 
 ## Fly a world from one AICode file
 
@@ -231,6 +245,7 @@ mesh.box(0, 1, 0, 2, 2, 2, 0xe27f50);
 mesh.end();
 ```
 
+- For a static environment with moving objects, call `mesh.retain()` once after building the environment. On each frame call `mesh.begin(camera, light)`, `mesh.replay(false)` for the baked environment, emit the moving geometry, then call `mesh.drawActors()`. Set `{stencil:true}` in the Mesh constructor to keep overlapping projected shadows uniform. A regular `mesh.end()` switches back to streaming the whole scene.
 - The sun vector points **toward** the light. Omitting the second argument keeps v0.1 unlit colors. A shadow projects the silhouette onto a flat horizontal plane. Place the transparent WebGL canvas over a background or a 2D surface, as in Sunwake. This effect does not simulate shadows across arbitrary terrain.
 - Load a map once with `const map = mesh.texture(imageOrCanvas)`. After `begin`, call `mesh.material({ map, lit: true, cast: false })` before drawing textured shapes. Call `mesh.material()` to reset. Faces with texture alpha below 0.5 are discarded. Group shapes by material to reduce draw calls.
 - `quad(a,b,c,d,color,uvs)` accepts four `[u,v]` pairs, starting at the top left by default. `tri` takes three optional UV pairs after the color. Repeating maps need power-of-two dimensions and `mesh.texture(source,{repeat:true})`. Keep the source available for WebGL restoration. Call `mesh.release(map)` after its last frame.
@@ -256,7 +271,8 @@ cargo fmt --all -- --check
 cargo test --locked --release
 cargo clippy --release --all-targets --locked -- -D warnings
 cargo build --release --locked
+node --test tests/driving.mjs
 node tests/browser.cjs
 ```
 
-The browser check uses Node 22+ and Chrome with a fresh test profile under `target/`. Set `WEBREALM_CHROME` to the Chrome executable when it is outside the standard Windows install path. The browser test measures fixture clearance, checks the eight city viewpoints and photo export, checks rendered pixels, emulates phone touch and rotation in Chrome, exercises all four starters, checks binary terrain streaming and tile eviction and writes screenshots under `target/`. Physical Android and iOS device checks are separate.
+The browser check uses Node 22+ and Chrome with a fresh test profile under `target/`. Set `WEBREALM_CHROME` to the Chrome executable when it is outside the standard Windows install path. The driving tests cover steering, braking, reverse, collisions, lane placement and camera clearance. The browser test exercises driving with keyboard and multi-touch controls, measures fixture clearance, checks the eight city viewpoints and photo export, checks rendered pixels, emulates phone touch and rotation in Chrome, exercises all four starters, checks binary terrain streaming and tile eviction and writes screenshots under `target/`. Physical Android and iOS device checks are separate.

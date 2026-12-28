@@ -113,7 +113,7 @@ fn both_starters_and_non_destructive_builds() {
     let temp = Folder::new();
     assert!(
         temp.call(&["--version"], true)
-            .starts_with("WebRealm 0.2.0 (AICode 2.")
+            .starts_with("WebRealm 0.3.0 (AICode 2.")
     );
     for kind in ["web", "game"] {
         temp.call(&["new", kind, "--template", kind], true);
@@ -212,4 +212,46 @@ fn database_grants_are_explicit() {
         &["serve", "app", "--db", ":memory:"],
     );
     assert_eq!(granted.get("/api/hello/Ada"), r#"[{"n":7}]"#);
+}
+
+#[test]
+fn single_file_world_bake_reload_and_portable_build() {
+    let temp = Folder::new();
+    temp.call(&["new", "ridge", "--template", "world"], true);
+    let root = temp.0.join("ridge");
+    assert!(!root.join("api").exists() && !root.join("public").exists());
+    let src = fs::read_to_string(root.join("main.ai")).unwrap();
+    let server = Server::start(Path::new(CLI), &root, &["dev"]);
+    assert!(server.get("/").contains("world.js"));
+    assert!(server.get("/scene.json").contains("Pine pass"));
+    server.request("GET", "/main.ai", "", "", 404);
+    server.request("GET", "/api/world", "", "", 404);
+    fs::write(root.join("main.ai"), "import webrealm\ngame start").unwrap();
+    server.request("GET", "/", "", "", 422);
+    assert!(server.get("/scene.json").contains("Aster Ridge"));
+    let custom = src
+        .replace("Aster Ridge", "Summit")
+        .replace("2048", "1024")
+        .replace("player speed 26", "player speed add 10 30");
+    fs::write(root.join("main.ai"), &custom).unwrap();
+    assert!(server.get("/").contains("world.js"));
+    assert!(server.get("/scene.json").contains("\"speed\":40"));
+    temp.call(&["bake", "ridge", "--out", "../outside.wr"], false);
+    temp.call(&["bake", "ridge", "--out", "ridge.wr"], true);
+    temp.call(&["bake", "ridge", "--out", "ridge.wr"], false);
+    let data = fs::read(root.join("ridge.wr")).unwrap();
+    assert_eq!(&data[0..4], b"WRH1");
+    assert_eq!(data.len(), 16 + 257 * 257 * 2);
+    let loaded = custom.replace("game start", "world load \"ridge.wr\"\ngame start");
+    fs::write(root.join("main.ai"), loaded).unwrap();
+    temp.call(&["build", "ridge"], true);
+    assert_eq!(fs::read(root.join("dist/ridge.wr")).unwrap(), data);
+    let cli = root
+        .join("dist")
+        .join(format!("WebRealm{}", std::env::consts::EXE_SUFFIX));
+    let packed = Server::start(&cli, &root.join("dist"), &["serve"]);
+    assert!(packed.get("/scene.json").contains("Summit"));
+    packed.request("GET", "/ridge.wr", "", "", 404);
+    fs::write(root.join("ridge.wr"), &data[..16]).unwrap();
+    assert!(temp.call(&["check", "ridge"], false).contains("length"));
 }

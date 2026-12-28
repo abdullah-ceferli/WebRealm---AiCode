@@ -1,0 +1,399 @@
+//! WebRealm's world prelude is expanded before the AICode VM runs.
+//! Only the validated result and requested height samples reach the browser.
+use crate::Result;
+use aicode::Program;
+use axum::body::Bytes;
+use serde_json::{Value, json};
+use std::{fs, io::Read, path::Path};
+
+pub const STARTER: &[u8] = include_bytes!("../examples/ridge/main.ai");
+const STEP: i32 = 4;
+const WIDTH: i32 = 64;
+const HEADER: usize = 16;
+const MAX_SIZE: i32 = 8192;
+
+pub fn read_file(path: &Path, limit: usize) -> Result<Bytes> {
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return Err(format!("Expected a regular file at {}", path.display()).into());
+    }
+    let mut data = vec![];
+    fs::File::open(path)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut data)?;
+    if data.len() > limit {
+        return Err(format!("File too large: {}", path.display()).into());
+    }
+    Ok(data.into())
+}
+
+fn expand(source: &str) -> Result<(String, Vec<usize>)> {
+    let mut original = Vec::new();
+    let mut lines = Vec::new();
+    let mut started = false;
+    for (i, raw) in source.trim_start_matches('\u{feff}').lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let error = |reason: &str| format!("main.ai:{}: {reason}", i + 1);
+        if lines.is_empty() {
+            if line != "import webrealm" {
+                return Err(error("Expected import webrealm").into());
+            }
+            original.extend([i + 1, i + 1]);
+            lines.push("new wrscene object\nnew wrpoints array".to_owned());
+            continue;
+        }
+        if started {
+            return Err(error("game start must be last").into());
+        }
+        let words = line.split_whitespace().collect::<Vec<_>>();
+        let tail = |n| {
+            let mut rest = line;
+            for _ in 0..n {
+                rest = rest
+                    .trim_start()
+                    .split_once(char::is_whitespace)
+                    .map_or("", |(_, b)| b);
+            }
+            rest.trim_start()
+        };
+        let put = |key: &str| format!("put wrscene \"{key}\" {}", tail(2));
+        let stmt = match words.as_slice() {
+            ["world", "create", _, ..] => put("name"),
+            ["world", "load", _, ..] => put("map"),
+            [
+                "terrain",
+                key @ ("seed" | "size" | "radius" | "relief"),
+                _,
+                ..,
+            ] => put(key),
+            ["player", "speed", _, ..] => put("speed"),
+            ["sun", "intensity", _, ..] => put("sun"),
+            ["player", "spawn", x, y, z] => {
+                format!("put wrscene \"x\" {x}\nput wrscene \"y\" {y}\nput wrscene \"z\" {z}")
+            }
+            ["camera", "follow", "player"] => "put wrscene \"camera\" \"follow\"".into(),
+            ["camera", "overhead"] => "put wrscene \"camera\" \"overhead\"".into(),
+            ["controls", "keyboard", "mobile"] | ["controls", "mobile", "keyboard"] => {
+                "put wrscene \"controls\" \"both\"".into()
+            }
+            ["controls", mode @ ("keyboard" | "mobile")] => {
+                format!("put wrscene \"controls\" \"{mode}\"")
+            }
+            ["waypoint", x, z, _, ..] => format!(
+                "new wrpoint{i} object\nput wrpoint{i} \"x\" {x}\nput wrpoint{i} \"z\" {z}\nput wrpoint{i} \"name\" {}\npush wrpoints wrpoint{i}",
+                tail(3)
+            ),
+            ["game", "start"] => {
+                started = true;
+                "put wrscene \"points\" wrpoints\nreturn wrscene".into()
+            }
+            [
+                "world" | "player" | "sun" | "terrain" | "camera" | "controls" | "waypoint"
+                | "game" | "import" | "return",
+                ..,
+            ] => return Err(error("Invalid WebRealm command or arguments").into()),
+            _ => line.to_owned(),
+        };
+        original.extend(std::iter::repeat_n(i + 1, stmt.lines().count()));
+        lines.push(stmt);
+    }
+    if !started {
+        return Err("main.ai: expected game start".into());
+    }
+    Ok((lines.join("\n"), original))
+}
+
+fn label(value: &Value) -> bool {
+    value.as_str().is_some_and(|s| {
+        !s.trim().is_empty() && s.chars().count() <= 40 && !s.contains(char::is_control)
+    })
+}
+
+fn scene(source: &str) -> Result<Value> {
+    let (code, original) = expand(source)?;
+    let program = Program::compile(&code).map_err(|e| {
+        let n = e
+            .path
+            .strip_prefix("source:")
+            .and_then(|x| x.split(':').next())
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|n| n.checked_sub(1).and_then(|index| original.get(index)));
+        match n {
+            Some(line) => format!("main.ai:{line}: {} ({})", e.message, e.code),
+            None => format!("main.ai: {e}"),
+        }
+    })?;
+    let mut cfg = program
+        .run_json("{}")
+        .map_err(|e| format!("main.ai: {e}"))?;
+    if !label(&cfg["name"]) {
+        return Err("main.ai: world create needs a title of 1–40 characters".into());
+    }
+    for (key, default, min, max, integer) in [
+        ("size", 2048., 512., MAX_SIZE as f64, true),
+        ("seed", 42., 0., u32::MAX as f64, true),
+        ("radius", 3., 1., 4., true),
+        ("relief", 1., 0., 3., false),
+        ("sun", 0.86, 0., 2., false),
+        ("speed", 26., 1., 80., false),
+        ("y", 0., 0., 50., false),
+    ] {
+        if cfg.get(key).is_none() {
+            cfg[key] = if integer {
+                json!(default as i64)
+            } else {
+                json!(default)
+            };
+        }
+        if !cfg[key].as_f64().is_some_and(|v| (min..=max).contains(&v))
+            || (integer && !cfg[key].is_i64())
+        {
+            return Err(format!("main.ai: invalid {key}, expected {min} to {max}").into());
+        }
+    }
+    let size = cfg["size"].as_i64().unwrap();
+    if size % (2 * WIDTH as i64) != 0 {
+        return Err("main.ai: terrain size must be a multiple of 128 metres".into());
+    }
+    if cfg.get("camera").is_none() {
+        cfg["camera"] = json!("follow")
+    }
+    if cfg.get("controls").is_none() {
+        cfg["controls"] = json!("both")
+    }
+    if !matches!(cfg["camera"].as_str(), Some("follow" | "overhead"))
+        || !matches!(
+            cfg["controls"].as_str(),
+            Some("both" | "keyboard" | "mobile")
+        )
+    {
+        return Err("main.ai: invalid camera or controls".into());
+    }
+    for key in ["x", "z"] {
+        if cfg.get(key).is_none() {
+            cfg[key] = json!(0)
+        }
+    }
+    let inside = |point: &Value| {
+        ["x", "z"].iter().all(|key| {
+            point[*key]
+                .as_f64()
+                .is_some_and(|v| v.abs() <= size as f64 / 2. - 2.)
+        })
+    };
+    if !inside(&cfg) {
+        return Err("main.ai: player spawn outside terrain".into());
+    }
+    if !cfg["points"].as_array().is_some_and(|points| {
+        points.len() <= 64 && points.iter().all(|p| inside(p) && label(&p["name"]))
+    }) {
+        return Err("main.ai: use up to 64 named waypoints inside the terrain".into());
+    }
+    Ok(cfg)
+}
+
+pub fn map_name(s: &str) -> bool {
+    s.strip_suffix(".wr").is_some_and(|base| {
+        !base.is_empty()
+            && base.len() <= 80
+            && base
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    })
+}
+
+pub struct World {
+    pub config: Value,
+    pub map: Option<(String, Bytes)>,
+    size: i32,
+    seed: u32,
+    relief: f64,
+}
+
+impl World {
+    pub fn compile(source: &[u8], root: Option<&Path>) -> Result<Self> {
+        let mut config = scene(std::str::from_utf8(source)?)?;
+        let map = if let Some(name) = config.get("map") {
+            let name = name
+                .as_str()
+                .filter(|n| map_name(n))
+                .ok_or("main.ai: world load needs a simple local filename like ridge.wr")?
+                .to_owned();
+            let path = root.ok_or("Missing map directory")?.join(&name);
+            let data = read_file(&path, HEADER + 2 * ((MAX_SIZE / STEP + 1) as usize).pow(2))?;
+            if data.len() < HEADER || &data[..4] != b"WRH1" {
+                return Err("Invalid .wr heightmap header".into());
+            }
+            let word = |i: usize| u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
+            if word(4) != config["size"].as_u64().unwrap() as u32
+                || word(12) != STEP as u32
+                || data.len() != HEADER + 2 * ((word(4) as i32 / STEP + 1) as usize).pow(2)
+            {
+                return Err(
+                    "Map size, sample spacing or length does not match terrain size".into(),
+                );
+            }
+            config["seed"] = json!(word(8));
+            Some((name, data))
+        } else {
+            None
+        };
+        Ok(Self {
+            size: config["size"].as_i64().unwrap() as i32,
+            seed: config["seed"].as_u64().unwrap() as u32,
+            relief: config["relief"].as_f64().unwrap(),
+            config,
+            map,
+        })
+    }
+
+    // Shared grid coordinates make neighbouring edges identical, regardless of fetch order.
+    fn height(&self, x: i32, z: i32) -> i16 {
+        if let Some((_, data)) = &self.map {
+            let p = HEADER
+                + 2 * (((z + self.size / 2) / STEP) * (self.size / STEP + 1)
+                    + (x + self.size / 2) / STEP) as usize;
+            return i16::from_le_bytes([data[p], data[p + 1]]);
+        }
+        let (u, v) = (x as f64, z as f64);
+        let phase = (self.seed as f64 - 42.) * 0.37;
+        let hills = (u * 0.023 + v * 0.013 + phase).sin() * 5.2
+            + (v * 0.027 - u * 0.009 - phase).cos() * 4.2
+            + (u * 0.057 - v * 0.04 + phase).sin() * 1.35
+            + (v * 0.095 + u * 0.062).cos() * 0.52;
+        let valley = (u * 0.010 + phase).cos() * 6. + (v * 0.011 + phase).sin() * 5.;
+        let ridge = ((u * 0.021 + phase).cos() * (v * 0.018).sin()).abs();
+        // A winding river cuts through the lowest part of the valley.
+        let river = (u + 32. - 46. * (v * 0.023 + phase).sin()).abs();
+        let h = (4. + hills + valley + ridge * ridge * 11.).min(-1.6 + (river - 9.) * 0.69);
+        (h * self.relief * 16.).round() as i16
+    }
+
+    pub fn bake(&self) -> Vec<u8> {
+        let mut data = Vec::with_capacity(HEADER + 2 * ((self.size / STEP + 1) as usize).pow(2));
+        data.extend(b"WRH1");
+        data.extend(self.size.to_le_bytes());
+        data.extend(self.seed.to_le_bytes());
+        data.extend(STEP.to_le_bytes());
+        let half = self.size / 2;
+        for z in (-half..=half).step_by(STEP as usize) {
+            for x in (-half..=half).step_by(STEP as usize) {
+                data.extend(self.height(x, z).to_le_bytes());
+            }
+        }
+        data
+    }
+
+    pub fn asset(&self, path: &str) -> Option<Bytes> {
+        Some(match path {
+            "/index.html" => Bytes::from_static(include_bytes!("../engine/world.html")),
+            "/world.css" => Bytes::from_static(include_bytes!("../engine/world.css")),
+            "/world.js" => Bytes::from_static(include_bytes!("../engine/world.js")),
+            "/terrain.js" => Bytes::from_static(include_bytes!("../engine/terrain.js")),
+            "/scene.json" => Bytes::from(self.config.to_string()),
+            _ => {
+                let (x, z) = path
+                    .strip_prefix("/tiles/")?
+                    .strip_suffix(".wr")?
+                    .split_once('/')?;
+                let bound = self.size / (WIDTH * 2);
+                let coord = |s: &str| {
+                    s.parse::<i32>()
+                        .ok()
+                        .filter(|n| (-bound..bound).contains(n))
+                };
+                let (x, z) = (coord(x)?, coord(z)?);
+                let mut tile =
+                    Vec::with_capacity(HEADER + 2 * ((WIDTH / STEP + 1) as usize).pow(2));
+                tile.extend(b"WRT1");
+                for word in [x, z, WIDTH / STEP] {
+                    tile.extend(word.to_le_bytes())
+                }
+                for j in (0..=WIDTH).step_by(STEP as usize) {
+                    for i in (0..=WIDTH).step_by(STEP as usize) {
+                        tile.extend(self.height(x * WIDTH + i, z * WIDTH + j).to_le_bytes());
+                    }
+                }
+                Bytes::from(tile)
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arithmetic_and_loop_expand_to_aicode() {
+        let cfg = scene(
+            r#"import webrealm
+world create "North  bay"
+set speed 10
+player speed mul 3 speed
+range i 3
+  set d mul 32 i
+  waypoint d 0 "Gate"
+end
+game start"#,
+        )
+        .unwrap();
+        assert_eq!(cfg["name"], "North  bay");
+        assert_eq!(cfg["speed"], 30);
+        assert_eq!(cfg["points"][2]["x"], 64);
+        assert_eq!(cfg["points"][0]["x"], 0);
+        assert_eq!(cfg["controls"], "both");
+    }
+
+    #[test]
+    fn invalid_scenes_fail_with_diagnostics() {
+        for bad in [
+            "player speed -1",
+            "terrain size 513",
+            "terrain radius 9",
+            "terrain radius 1.5",
+            "camera chase",
+            "player spawn 1 0 44444",
+            "waypoint 2000 0 \"Bad\"",
+            "world load \"../data.wr\"",
+            "terrain seed 4294967296",
+            "sun intensity 10",
+        ] {
+            let s = format!("import webrealm\nworld create \"test\"\n{bad}\ngame start");
+            assert!(World::compile(s.as_bytes(), None).is_err(), "{bad}");
+        }
+        assert!(scene("import webrealm\nworld create \"world\"").is_err());
+        assert!(scene("import webrealm\nworld create \"world\"\ngame start\nset x 1").is_err());
+        let error = scene(
+            "import webrealm\nworld create \"test\"\n# blank\nplayer speed missing\ngame start",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("main.ai:4:"), "{error}");
+    }
+
+    #[test]
+    fn signed_tile_coordinates_and_matching_shared_edges() {
+        let w = World::compile(STARTER, None).unwrap();
+        let a = w.asset("/tiles/-1/0.wr").unwrap();
+        let b = w.asset("/tiles/0/0.wr").unwrap();
+        assert_eq!(&a[..4], b"WRT1");
+        assert_eq!(a.len(), 16 + 2 * 17 * 17);
+        assert_eq!(b, w.asset("/tiles/0/0.wr").unwrap());
+        for i in 0..17 {
+            let p = 16 + 2 * i * 17;
+            assert_eq!(&a[p + 32..p + 34], &b[p..p + 2]);
+        }
+        for path in [
+            "/tiles/-17/0.wr",
+            "/tiles/0/16.wr",
+            "/tiles/1/2/3.wr",
+            "/tiles/0/-2147483648.wr",
+            "/main.ai",
+            "/tiles/0/1.png",
+        ] {
+            assert!(w.asset(path).is_none(), "{path}");
+        }
+    }
+}

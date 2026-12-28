@@ -1,4 +1,4 @@
-WebRealm 0.2.0 for Windows x64
+WebRealm 0.3.0 for Windows x64
 Third-party notices from the locked Cargo dependencies, including build tools.
 Identical license texts are grouped below.
 

@@ -95,6 +95,10 @@ async fn dispatch(host: Arc<Host>, request: Request) -> Result<Response, StatusC
     let method = parts.method.as_str();
     let raw = parts.uri.path();
     if raw.starts_with("/api/") {
+        let site = host.site.read().map_err(|_| INTERNAL)?.clone();
+        if site.api.is_none() {
+            return Err(StatusCode::NOT_FOUND);
+        }
         let permit = host
             .slots
             .clone()
@@ -133,17 +137,19 @@ async fn dispatch(host: Arc<Host>, request: Request) -> Result<Response, StatusC
                 return Err(BAD);
             }
         }
-        let site = host.site.read().map_err(|_| INTERNAL)?.clone();
         let answer = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let target = parts.uri.path_and_query().map_or("/", |v| v.as_str());
-            site.api.dispatch(
-                parts.method.as_str(),
-                target,
-                &headers,
-                payload,
-                &host.access,
-            )
+            site.api
+                .as_ref()
+                .expect("API snapshot checked above")
+                .dispatch(
+                    parts.method.as_str(),
+                    target,
+                    &headers,
+                    payload,
+                    &host.access,
+                )
         })
         .await
         .map_err(|_| INTERNAL)?

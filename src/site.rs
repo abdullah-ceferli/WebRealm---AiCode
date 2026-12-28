@@ -1,4 +1,7 @@
-use crate::Result;
+use crate::{
+    Result,
+    world::{self, World},
+};
 use aicode::{MAX_BYTES, Project, web::App};
 use axum::body::Bytes;
 use std::{
@@ -13,7 +16,8 @@ const LIMIT: usize = 64 * 1024 * 1024;
 type Files = BTreeMap<String, Bytes>;
 
 pub struct Site {
-    pub api: App,
+    pub api: Option<App>,
+    pub world: Option<World>,
     files: Files,
 }
 
@@ -26,6 +30,9 @@ macro_rules! template {
 }
 
 pub fn starter(kind: &str) -> Result<Site> {
+    if kind == "world" {
+        return Site::from_world(Bytes::from_static(world::STARTER), None);
+    }
     let files = match kind {
         "game" => template!(
             "sunwake",
@@ -45,7 +52,7 @@ pub fn starter(kind: &str) -> Result<Site> {
             "api/routes.json",
             "api/greet.ai"
         ),
-        _ => return Err("Choose --template game or --template web.".into()),
+        _ => return Err("Choose --template game, web or world.".into()),
     };
     Site::compile(files)
 }
@@ -73,7 +80,7 @@ fn mime(path: &str) -> Option<&'static str> {
         "webm" => "video/webm",
         "glb" => "model/gltf-binary",
         "gltf" => "model/gltf+json",
-        "bin" => "application/octet-stream",
+        "bin" | "wr" => "application/octet-stream",
         "txt" => "text/plain; charset=utf-8",
         _ => return None,
     })
@@ -133,7 +140,23 @@ fn collect(root: &Path, dir: &str, files: &mut Files, remaining: &mut usize) -> 
 }
 
 impl Site {
+    fn from_world(source: Bytes, root: Option<&Path>) -> Result<Self> {
+        let world = World::compile(&source, root)?;
+        let mut files = Files::from([("main.ai".to_owned(), source)]);
+        if let Some((name, data)) = &world.map {
+            files.insert(name.clone(), data.clone());
+        }
+        Ok(Self {
+            api: None,
+            world: Some(world),
+            files,
+        })
+    }
     pub fn load(root: &Path) -> Result<Self> {
+        let entry = root.join("main.ai");
+        if fs::symlink_metadata(&entry).is_ok() && !root.join("public").exists() {
+            return Self::from_world(world::read_file(&entry, MAX_BYTES)?, Some(root));
+        }
         let mut files = Files::new();
         let mut remaining = LIMIT;
         for dir in ["public", "api"] {
@@ -171,12 +194,18 @@ impl Site {
                 return Err("WebRealm routes must start with /api/".into());
             }
         }
-        Ok(Self { files, api })
+        Ok(Self {
+            files,
+            api: Some(api),
+            world: None,
+        })
     }
     pub fn asset(&self, path: &str) -> Option<(&'static str, Bytes)> {
         let path = if path == "/" { "/index.html" } else { path };
         let file = if path == "/webrealm.js" {
             Bytes::from_static(ENGINE)
+        } else if let Some(world) = &self.world {
+            world.asset(path)?
         } else {
             self.files.get(&format!("public{path}"))?.clone()
         };

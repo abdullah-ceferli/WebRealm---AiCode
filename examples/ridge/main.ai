@@ -1,0 +1,22 @@
+import webrealm
+world create "Aster Ridge"
+terrain seed 42
+terrain size 2048
+terrain relief 1
+terrain radius 3
+sun intensity 0.86
+camera follow player
+player spawn 0 0 0
+player speed 26
+controls keyboard mobile
+
+# Distances are in metres. Normal AICode arithmetic works here.
+set span 90
+waypoint 0 span "Pine pass"
+waypoint 69 174 "East bluff"
+waypoint 41 279 "The saddle"
+waypoint -41 350 "North ridge"
+waypoint -117 264 "Lake watch"
+waypoint -79 152 "West grove"
+waypoint 0 0 "Base camp"
+game start

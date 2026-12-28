@@ -207,13 +207,79 @@ const stride = 11, uv0 = [0,0], uv1 = [1,0], uv2 = [1,1], uv3 = [0,1];
 const quadUV = [uv0,uv1,uv2,uv3];
 const powerOfTwo = n => n > 0 && (n & (n-1)) === 0;
 
-export class Mesh {
-  constructor(canvas) {
-    this.canvas = canvas;
-    this.data = new Float32Array(65536);
+export class Geometry {
+  constructor(capacity=2048) {
+    this.data = new Float32Array(capacity);
     this.used = 0;
     this.maps = new Set();
     this.batches = [];
+    this.material();
+  }
+  material({map=null,lit=true,cast=true}={}) {
+    if (map && !this.maps.has(map)) throw new Error('Unknown texture');
+    this.map = map;
+    this.lit = lit;
+    this.cast = cast;
+  }
+  reserve(vertices) {
+    let batch = this.batches[this.batches.length-1];
+    if (!batch || batch.map!==this.map || batch.lit!==this.lit || batch.cast!==this.cast) {
+      batch={map:this.map,lit:this.lit,cast:this.cast,first:this.used/stride,count:0};
+      this.batches.push(batch);
+    }
+    batch.count+=vertices;
+    const required = this.used + vertices*stride;
+    if (required > this.data.length) {
+      const larger = new Float32Array(Math.max(required,this.data.length * 2));
+      larger.set(this.data);
+      this.data = larger;
+    }
+  }
+  // Reuse the packed vertices of a static object with the current material.
+  append(data) {
+    if (!data.length) return;
+    if (!(data instanceof Float32Array) || data.length % (3*stride)) throw new Error('Expected complete triangles');
+    this.reserve(data.length/stride);
+    this.data.set(data,this.used);
+    this.used+=data.length;
+  }
+  pack() { return this.data.slice(0,this.used); }
+  tri(a,b,c,color=0xffffff,ta=uv0,tb=uv1,tc=uv2) {
+    this.reserve(3);
+    const ax=b[0]-a[0],ay=b[1]-a[1],az=b[2]-a[2];
+    const bx=c[0]-a[0],by=c[1]-a[1],bz=c[2]-a[2];
+    const nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx;
+    const inv=1/(Math.sqrt(nx*nx+ny*ny+nz*nz)||1);
+    const r=(color>>16&255)/255,g=(color>>8&255)/255,bl=(color&255)/255;
+    const d=this.data;
+    let j=this.used;
+    for(let i=0;i<3;i++){
+      const p=i===0?a:i===1?b:c, uv=i===0?ta:i===1?tb:tc;
+      d[j++]=p[0]; d[j++]=p[1]; d[j++]=p[2];
+      d[j++]=r; d[j++]=g; d[j++]=bl;
+      d[j++]=nx*inv; d[j++]=ny*inv; d[j++]=nz*inv;
+      d[j++]=uv[0]; d[j++]=uv[1];
+    }
+    this.used=j;
+  }
+  quad(a,b,c,d,color,uv=quadUV) {
+    this.tri(a,b,c,color,uv[0],uv[1],uv[2]);
+    this.tri(a,c,d,color,uv[0],uv[2],uv[3]);
+  }
+  box(x,y,z,w,h,d,color) {
+    const p = (a,b,c) => [x+a*w/2,y+b*h/2,z+c*d/2];
+    for (const i of [-1,1]) {
+      this.quad(p(-1,-1,i),p(-1,1,i),p(1,1,i),p(1,-1,i),color);
+      this.quad(p(i,-1,-1),p(i,1,-1),p(i,1,1),p(i,-1,1),color);
+      this.quad(p(-1,i,-1),p(1,i,-1),p(1,i,1),p(-1,i,1),color);
+    }
+  }
+}
+
+export class Mesh extends Geometry {
+  constructor(canvas) {
+    super(65536);
+    this.canvas = canvas;
     const gl = this.gl = canvas.getContext('webgl', {
       antialias: true, alpha: true, premultipliedAlpha: false
     });
@@ -312,52 +378,6 @@ export class Mesh {
     if (this.shadows) {
       gl.uniform1f(u.plane,shadow.y ?? 0);
       gl.uniform4f(u.shadowColor,...rgb(shadow.color ?? 0x10162c),clamp(shadow.opacity ?? .40,0,1));
-    }
-  }
-  material({map=null,lit=true,cast=true}={}) {
-    if (map && !this.maps.has(map)) throw new Error('Unknown texture');
-    this.map = map;
-    this.lit = lit;
-    this.cast = cast;
-  }
-  tri(a,b,c,color=0xffffff,ta=uv0,tb=uv1,tc=uv2) {
-    let batch = this.batches[this.batches.length-1];
-    if (!batch || batch.map!==this.map || batch.lit!==this.lit || batch.cast!==this.cast) {
-      batch={map:this.map,lit:this.lit,cast:this.cast,first:this.used/stride,count:0};
-      this.batches.push(batch);
-    }
-    batch.count+=3;
-    if (this.used + stride*3 > this.data.length) {
-      const larger = new Float32Array(this.data.length * 2);
-      larger.set(this.data);
-      this.data = larger;
-    }
-    const ax=b[0]-a[0],ay=b[1]-a[1],az=b[2]-a[2];
-    const bx=c[0]-a[0],by=c[1]-a[1],bz=c[2]-a[2];
-    const nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx;
-    const inv=1/(Math.sqrt(nx*nx+ny*ny+nz*nz)||1);
-    const r=(color>>16&255)/255,g=(color>>8&255)/255,bl=(color&255)/255;
-    const d=this.data;
-    let j=this.used;
-    for(let i=0;i<3;i++){
-      const p=i===0?a:i===1?b:c, uv=i===0?ta:i===1?tb:tc;
-      d[j++]=p[0]; d[j++]=p[1]; d[j++]=p[2];
-      d[j++]=r; d[j++]=g; d[j++]=bl;
-      d[j++]=nx*inv; d[j++]=ny*inv; d[j++]=nz*inv;
-      d[j++]=uv[0]; d[j++]=uv[1];
-    }
-    this.used=j;
-  }
-  quad(a,b,c,d,color,uv=quadUV) {
-    this.tri(a,b,c,color,uv[0],uv[1],uv[2]);
-    this.tri(a,c,d,color,uv[0],uv[2],uv[3]);
-  }
-  box(x,y,z,w,h,d,color) {
-    const p = (a,b,c) => [x+a*w/2,y+b*h/2,z+c*d/2];
-    for (const i of [-1,1]) {
-      this.quad(p(-1,-1,i),p(-1,1,i),p(1,1,i),p(1,-1,i),color);
-      this.quad(p(i,-1,-1),p(i,1,-1),p(i,1,1),p(i,-1,1),color);
-      this.quad(p(-1,i,-1),p(1,i,-1),p(1,i,1),p(-1,i,1),color);
     }
   }
   end() {

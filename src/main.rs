@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod server;
 mod site;
+mod world;
 use site::Site;
 use std::{
     env,
@@ -12,9 +13,10 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const HELP: &str = r#"WebRealm — HTML, 2D and 3D games with AICode
-  WebRealm demo [--port PORT]                    Play the included Sunwake game
-  WebRealm new DIR [--template game|web]         Create an editable project
-  WebRealm check [DIR]                           Validate assets and AICode routes
+  WebRealm demo [--template game|web|world] [--port PORT]   Run a bundled starter
+  WebRealm new DIR [--template game|web|world]         Create an editable project
+  WebRealm check [DIR]                           Validate a site or world
+  WebRealm bake [DIR] --out NAME.wr              Save terrain inside a world project
   WebRealm dev [DIR] [--port PORT] [--db FILE]   Reload source on page refresh
   WebRealm build [DIR] [--out NEW_DIR]           Write a portable folder (default DIR/dist)
   WebRealm serve [DIR] [--port PORT] [--db FILE] Serve a fixed project snapshot
@@ -23,7 +25,7 @@ const HELP: &str = r#"WebRealm — HTML, 2D and 3D games with AICode
 Default 127.0.0.1:8080. Port 0 picks an available port.
 Add --lan or --lan=PRIVATE_IP to demo, dev or serve for phone testing.
 Only use a trusted network. Anyone who can reach the address can use the app.
-Projects use public/index.html, api/routes.json and api/*.ai. Press Ctrl+C to stop."#;
+Worlds use main.ai. Sites use public/ and api/. Press Ctrl+C to stop."#;
 
 // A UDP connect selects an interface using the OS route table. No data is sent.
 fn private_address(value: Option<&str>) -> Result<Ipv4Addr> {
@@ -80,8 +82,12 @@ fn run() -> Result<()> {
                 .ok_or_else(|| format!("Missing value for {arg}"))
         };
         match arg.as_str() {
-            "--template" if cmd == "new" && template.is_none() => template = Some(value()?),
-            "--out" if cmd == "build" && out.is_none() => out = Some(PathBuf::from(value()?)),
+            "--template" if matches!(cmd.as_str(), "new" | "demo") && template.is_none() => {
+                template = Some(value()?)
+            }
+            "--out" if matches!(cmd.as_str(), "build" | "bake") && out.is_none() => {
+                out = Some(PathBuf::from(value()?))
+            }
             opt if (opt == "--lan" || opt.starts_with("--lan="))
                 && matches!(cmd.as_str(), "demo" | "serve" | "dev")
                 && lan.is_none() =>
@@ -110,20 +116,43 @@ fn run() -> Result<()> {
         );
         return Ok(());
     }
-    if !matches!(cmd.as_str(), "demo" | "dev" | "serve" | "check" | "build") {
+    if !matches!(
+        cmd.as_str(),
+        "demo" | "dev" | "serve" | "check" | "build" | "bake"
+    ) {
         return Err("See WebRealm --help".into());
     }
     let root = dir.unwrap_or_else(|| PathBuf::from("."));
     let site = if cmd == "demo" {
-        site::starter("game")?
+        site::starter(template.as_deref().unwrap_or("game"))?
     } else {
         Site::load(&root)?
     };
     match cmd.as_str() {
-        "check" => println!(
-            "{}",
-            serde_json::json!({"ok":true,"routes":site.api.routes()})
-        ),
+        "check" => {
+            if let Some(world) = &site.world {
+                println!("{}", serde_json::json!({"ok":true,"world":world.config}));
+            } else if let Some(api) = &site.api {
+                println!("{}", serde_json::json!({"ok":true,"routes":api.routes()}));
+            }
+        }
+        "bake" => {
+            let world = site
+                .world
+                .as_ref()
+                .ok_or("Use bake with a main.ai world project")?;
+            let name = out
+                .as_deref()
+                .and_then(|p| p.to_str())
+                .filter(|s| world::map_name(s))
+                .ok_or("Use --out NAME.wr with a filename inside this project")?;
+            let data = world.bake();
+            std::fs::File::create_new(root.join(name))?.write_all(&data)?;
+            println!(
+                "Saved {name} ({} bytes). Use world load \"{name}\" in main.ai.",
+                data.len()
+            );
+        }
         "build" => {
             let dest = out.unwrap_or_else(|| root.join("dist"));
             site.write(&dest, true)?;

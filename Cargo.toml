@@ -1,6 +1,6 @@
 [package]
 name = "webrealm"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "WebRealm — HTML, games and AICode in one local development server"
 repository = "https://github.com/abdullah-ceferli/WebRealm---AiCode"

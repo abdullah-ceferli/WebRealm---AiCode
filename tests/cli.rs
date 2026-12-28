@@ -113,7 +113,7 @@ fn both_starters_and_non_destructive_builds() {
     let temp = Folder::new();
     assert!(
         temp.call(&["--version"], true)
-            .starts_with("WebRealm 0.1.0 (AICode 2.")
+            .starts_with("WebRealm 0.2.0 (AICode 2.")
     );
     for kind in ["web", "game"] {
         temp.call(&["new", kind, "--template", kind], true);
@@ -155,6 +155,8 @@ fn embedded_demo_scores_and_assets() {
     assert!(server.get("/webrealm.js").contains("class Mesh"));
     let course: serde_json::Value = serde_json::from_str(&server.get("/api/course")).unwrap();
     assert_eq!(course["rows"].as_array().unwrap().len(), 44);
+    assert_eq!(course["sun"]["direction"].as_array().unwrap().len(), 3);
+    assert!(course["sun"]["ambient"].as_f64().unwrap() > 0.0);
     let body = server.post("/api/finish", r#"{"distance":1800,"gems":10}"#, 200);
     assert_eq!(body, r#"{"complete":true,"score":2800}"#);
     for invalid in [

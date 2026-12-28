@@ -5,6 +5,7 @@ use site::Site;
 use std::{
     env,
     io::{self, Write},
+    net::{Ipv4Addr, UdpSocket},
     path::PathBuf,
     process::ExitCode,
 };
@@ -19,8 +20,32 @@ const HELP: &str = r#"WebRealm — HTML, 2D and 3D games with AICode
   WebRealm serve [DIR] [--port PORT] [--db FILE] Serve a fixed project snapshot
   WebRealm --version
 
-Local address 127.0.0.1, default port 8080. Port 0 picks an available port.
+Default 127.0.0.1:8080. Port 0 picks an available port.
+Add --lan or --lan=PRIVATE_IP to demo, dev or serve for phone testing.
+Only use a trusted network. Anyone who can reach the address can use the app.
 Projects use public/index.html, api/routes.json and api/*.ai. Press Ctrl+C to stop."#;
+
+// A UDP connect selects an interface using the OS route table. No data is sent.
+fn private_address(value: Option<&str>) -> Result<Ipv4Addr> {
+    let ip = if let Some(text) = value {
+        text.parse::<Ipv4Addr>()?
+    } else {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        socket
+            .connect((Ipv4Addr::new(192, 0, 2, 1), 9))
+            .map_err(|_| "No default route. Use --lan=PRIVATE_IP for a connected network.")?;
+        match socket.local_addr()?.ip() {
+            std::net::IpAddr::V4(address) => address,
+            _ => return Err("No private IPv4 interface found.".into()),
+        }
+    };
+    if !ip.is_private() {
+        return Err(
+            "Use --lan=PRIVATE_IP with the private IPv4 address of your Wi-Fi adapter.".into(),
+        );
+    }
+    Ok(ip)
+}
 
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
@@ -46,6 +71,7 @@ fn run() -> Result<()> {
     let mut template = None;
     let mut out = None;
     let mut port = None;
+    let mut lan = None;
     let mut database = None;
     while let Some(arg) = args.next() {
         let mut value = || {
@@ -56,6 +82,12 @@ fn run() -> Result<()> {
         match arg.as_str() {
             "--template" if cmd == "new" && template.is_none() => template = Some(value()?),
             "--out" if cmd == "build" && out.is_none() => out = Some(PathBuf::from(value()?)),
+            opt if (opt == "--lan" || opt.starts_with("--lan="))
+                && matches!(cmd.as_str(), "demo" | "serve" | "dev")
+                && lan.is_none() =>
+            {
+                lan = Some(private_address(opt.strip_prefix("--lan="))?);
+            }
             "--port" if matches!(cmd.as_str(), "demo" | "serve" | "dev") && port.is_none() => {
                 port = Some(value()?.parse::<u16>()?)
             }
@@ -114,7 +146,7 @@ fn run() -> Result<()> {
                 .build()?
                 .block_on(async {
                     let listener = tokio::net::TcpListener::bind((
-                        std::net::Ipv4Addr::LOCALHOST,
+                        lan.unwrap_or(Ipv4Addr::LOCALHOST),
                         port.unwrap_or(8080),
                     ))
                     .await?;
@@ -124,6 +156,9 @@ fn run() -> Result<()> {
                         listener.local_addr()?
                     );
                     io::stdout().flush()?;
+                    if lan.is_some() {
+                        eprintln!("LAN preview active. Open this URL on the same trusted Wi-Fi. Press Ctrl+C to stop sharing.");
+                    }
                     server::serve(listener, site, live, access).await
                 })?;
         }
@@ -137,6 +172,29 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("WebRealm: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::private_address;
+
+    #[test]
+    fn explicit_lan_is_private_ipv4_only() {
+        for address in ["10.0.0.4", "192.168.0.5", "172.16.1.2"] {
+            assert_eq!(private_address(Some(address)).unwrap().to_string(), address);
+        }
+        for address in [
+            "",
+            "0.0.0.0",
+            "127.0.0.1",
+            "::",
+            "172.32.1.1",
+            "8.8.8.8",
+            "bad",
+        ] {
+            assert!(private_address(Some(address)).is_err());
         }
     }
 }

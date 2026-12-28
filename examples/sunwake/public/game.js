@@ -5,6 +5,7 @@ const $ = id => document.getElementById(id);
 const stage = $('stage'), play = $('play');
 const ocean = new Ocean($('water'), $('world'));
 const controls = new Controls(stage);
+window.addEventListener('resize', () => controls.clear());
 const count = n => n.toLocaleString('en-US');
 const game = {};
 let state = 'loading', time = 0, view, best = 0, baseCourse, redraw = true;
@@ -14,10 +15,33 @@ $('best').textContent = count(best);
 function choose(mode) {
   view = ocean.mesh ? mode : '2D';
   redraw = true;
+  $('camera').disabled = view !== '3D';
   $('flat').setAttribute('aria-pressed', String(view === '2D'));
   $('perspective').setAttribute('aria-pressed', String(view === '3D'));
   controls.clear();
 }
+function announce(message) {
+  const label = $('view-label');
+  label.textContent = message;
+  label.animate([{opacity:1},{opacity:1,offset:.68},{opacity:0}],1200);
+}
+$('camera').onclick = () => {
+  ocean.high = !ocean.high;
+  const label = ocean.high ? 'High' : 'Chase';
+  $('camera').querySelector('span').textContent = label;
+  $('camera').setAttribute('aria-label', 'Camera: ' + label + '. Switch to ' + (ocean.high ? 'Chase' : 'High'));
+  redraw = true;
+  announce(label + ' camera');
+};
+$('world').addEventListener('webglcontextlost', () => {
+  choose('2D');
+  $('perspective').disabled = true;
+  announce('2D view · WebGL paused');
+});
+$('world').addEventListener('webglcontextrestored', () => {
+  $('perspective').disabled = !ocean.mesh;
+  redraw = true;
+});
 choose('3D');
 $('perspective').disabled = !ocean.mesh;
 if (!ocean.mesh) $('perspective').title = 'This browser needs WebGL for 3D';
@@ -50,7 +74,7 @@ function hud() {
 }
 
 function reset() {
-  Object.assign(game, { x:0, vx:0, distance:0, gems:0, course:structuredClone(baseCourse), hull:baseCourse.hull });
+  Object.assign(game, { x:0, vx:0, distance:0, gems:0, course:{ ...baseCourse, rows:baseCourse.rows.map(row=>({...row})) }, hull:baseCourse.hull });
   $('hull').replaceChildren(...Array.from({length: game.hull}, () => document.createElement('i')));
   $('distance').textContent = ' / ' + count(baseCourse.distance) + ' m';
   hud();
@@ -68,7 +92,7 @@ async function finish() {
   display('saving', '', 'Finishing…');
   try {
     const result = await api('/api/finish', { distance:Math.floor(game.distance), gems:game.gems },
-      { signal: AbortSignal.timeout(7000) });
+      { signal: globalThis.AbortSignal?.timeout?.(7000) });
     best = Math.max(best,result.score);
     $('best').textContent = count(best);
     try { localStorage.setItem('sunwake.best', String(best)); } catch {}
@@ -91,12 +115,14 @@ async function fullscreen() {
   } catch { $('expand').disabled = true; }
 }
 $('expand').onclick = fullscreen;
+if (!document.fullscreenEnabled) $('expand').hidden = true;
 window.addEventListener('keydown', e => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.code === 'KeyP' || (e.code === 'Space' && !e.target.closest('button'))) {
     e.preventDefault();
     if (state === 'running') pause(); else start();
   } else if (e.code === 'Enter' && !e.target.closest('button')) start();
+  else if (e.code === 'KeyC') $('camera').click();
   else if (e.code === 'KeyF') fullscreen();
   else if (e.code === 'Escape') pause();
 });
@@ -132,7 +158,11 @@ try {
   baseCourse = await api('/api/course');
   reset();
   display('ready','Start run');
-  new Loop(update, () => {
+  let idleTime = 0;
+  new Loop(update, (_, elapsed) => {
+    idleTime += elapsed;
+    if (state === 'ready' && !redraw && idleTime < 1/30) return;
+    idleTime = 0;
     if (redraw || state === 'running' || state === 'ready') {
       ocean.render(game,time,view);
       redraw = false;

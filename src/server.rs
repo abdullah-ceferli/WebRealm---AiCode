@@ -20,7 +20,7 @@ struct Host {
     site: RwLock<Arc<Site>>,
     source: Option<PathBuf>,
     access: Access,
-    port: u16,
+    address: std::net::SocketAddr,
     slots: Arc<Semaphore>,
 }
 
@@ -30,18 +30,19 @@ pub async fn serve(
     source: Option<PathBuf>,
     access: Access,
 ) -> std::io::Result<()> {
-    let port = listener.local_addr()?.port();
+    let address = listener.local_addr()?;
     let state = Arc::new(Host {
         site: RwLock::new(Arc::new(site)),
         source,
         access,
-        port,
+        address,
         slots: Arc::new(Semaphore::new(8)),
     });
     axum::serve(listener, Router::new().fallback(handle).with_state(state)).await
 }
 
-fn trusted(headers: &HeaderMap, port: u16) -> bool {
+fn trusted(headers: &HeaderMap, address: std::net::SocketAddr) -> bool {
+    let port = address.port();
     for name in ["host", "origin", "sec-fetch-site", "content-type"] {
         if headers.get_all(name).iter().count() > 1 {
             return false;
@@ -55,7 +56,8 @@ fn trusted(headers: &HeaderMap, port: u16) -> bool {
     } else {
         format!(":{port}")
     };
-    (host == format!("127.0.0.1{suffix}") || host == format!("localhost{suffix}"))
+    (host == format!("{}{suffix}", address.ip())
+        || (address.ip().is_loopback() && host == format!("localhost{suffix}")))
         && headers.get(header::ORIGIN).is_none_or(|v| {
             v.to_str()
                 .ok()
@@ -86,7 +88,7 @@ async fn handle(State(host): State<Arc<Host>>, req: Request) -> Response {
 const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 const BAD: StatusCode = StatusCode::BAD_REQUEST;
 async fn dispatch(host: Arc<Host>, request: Request) -> Result<Response, StatusCode> {
-    if !trusted(request.headers(), host.port) {
+    if !trusted(request.headers(), host.address) {
         return Err(StatusCode::FORBIDDEN);
     }
     let (parts, body) = request.into_parts();
@@ -209,4 +211,25 @@ async fn dispatch(host: Arc<Host>, request: Request) -> Result<Response, StatusC
             Body::from(bytes)
         })
         .map_err(|_| INTERNAL)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn host_and_origin_must_match_bound_interface() {
+        let mut headers = HeaderMap::new();
+        let lan = "192.168.1.42:8080".parse().unwrap();
+        let local = "127.0.0.1:8080".parse().unwrap();
+        headers.insert(header::HOST, "localhost:8080".parse().unwrap());
+        assert!(trusted(&headers, local));
+        assert!(!trusted(&headers, lan));
+        headers.insert(header::HOST, "192.168.1.42:8080".parse().unwrap());
+        assert!(!trusted(&headers, local));
+        assert!(trusted(&headers, lan));
+        headers.insert(header::ORIGIN, "http://192.168.1.43:8080".parse().unwrap());
+        assert!(!trusted(&headers, lan));
+        headers.insert(header::ORIGIN, "http://192.168.1.42:8080".parse().unwrap());
+        assert!(trusted(&headers, lan));
+    }
 }

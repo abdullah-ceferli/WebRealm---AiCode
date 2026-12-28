@@ -13,4 +13,10 @@ range i 44
   push rows row
 end
 put course "rows" rows
+# Light vector points toward the sun. Adjust these values and refresh.
+new sun object
+put sun "direction" parse "[-0.48,0.85,0.68]"
+put sun "ambient" 0.76
+put sun "strength" 0.50
+put course "sun" sun
 return course

@@ -1,4 +1,4 @@
-import { Mesh, Surface, random, clamp, mix } from '/webrealm.js';
+import { Camera, Mesh, Surface, random, clamp, mix } from '/webrealm.js';
 
 const tau = Math.PI * 2;
 const horizon = .402;
@@ -110,7 +110,39 @@ function buoy(m,x,z,t) {
   m.box(x,2.32+y,z,.84,.24,.64,0xffffba);
 }
 
-function cliffs(m,travel) {
+// Reusable textures are uploaded once, then rebound after WebGL restoration.
+function paintMap(m, painter) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  painter(canvas.getContext('2d'));
+  return m.texture(canvas,{repeat:true});
+}
+
+function stone(c) {
+  c.fillStyle = '#fcfaff';
+  c.fillRect(0,0,128,128);
+  const rng = random(49);
+  for (let i=0; i<180; i++) {
+    const x=rng()*130, y=rng()*128, len=rng()*65;
+    for (const shift of [0,128]) {
+      poly(c,i%3?'#7b649321':'#64518135',[x+shift,y],[x+shift-len,y+2],[x+shift-3,y+1+rng()*2]);
+    }
+  }
+}
+
+function chevrons(c) {
+  c.fillStyle='#372451'; c.fillRect(0,0,128,128);
+  for(const y of [0,120]){
+    c.fillStyle='#ff7d57';c.fillRect(0,y,128,8);
+  }
+  for(const x of [0,65]){
+    poly(c,'#ffefae',[x,21],[x+25,21],[x+61,64],[x+25,107],[x,107],[x+36,64]);
+  }
+}
+
+function cliffs(m,travel,maps) {
+  // Draw each material as one contiguous batch across the canyon.
+  m.material({map:maps.stone,cast:false});
   for(let j=-1;j<11;j++){
     const index=Math.floor(travel/15)+j, z=index*15-travel;
     for(const s of [-1,1]){
@@ -125,6 +157,21 @@ function cliffs(m,travel) {
       m.tri(ledge,tip,[tip[0]+s*3,tip[1]-.9,tip[2]+1],0xff8c74);
       m.tri(c,tip,[x+s*25,0,z+19],0x251f52);
       m.quad([s*11.7,0,z-8],[s*11.7,0,z+8],[s*40,0,z+9],[s*40,0,z-8],0x28204d);
+    }
+  }
+  m.material({map:maps.sign,cast:false,lit:false});
+  for(let i=0;i<4;i++){
+    const z=(Math.floor(travel/45)+i)*45+7-travel;
+    for (const s of [-1,1]){
+      const x=s*11.23;
+      m.quad([x,3.72,z-2.6],[x,3.72,z+2.6],[x,.95,z+2.6],[x,.95,z-2.6],0xffffff);
+    }
+  }
+  m.material({cast:false,lit:false});
+  for (let j=-1;j<11;j++) {
+    const index=Math.floor(travel/15)+j, z=index*15-travel;
+    for(const s of [-1,1]){
+      const rng=random(index*851+s*21+83);
       m.box(s*11.6,.05,z,.31,.22,15,0x661c67);
       m.box(s*11.6,.24,z,.18,.14,13,0xff9663);
       m.box(s*11.35,1.08,z,.36,2.16,.43,0x282657);
@@ -175,7 +222,15 @@ function racer(m,x,t,bank) {
 export class Ocean {
   constructor(canvas, overlay) {
     this.water = new Surface(canvas);
-    try { this.mesh = new Mesh(overlay); } catch { this.mesh = null; }
+    this.camera = new Camera();
+    this.high = false;
+    try {
+      this.mesh = new Mesh(overlay);
+      this.maps = {stone:paintMap(this.mesh,stone), sign:paintMap(this.mesh,chevrons)};
+    } catch (error) {
+      this.mesh = null;
+      console.warn('Canvas mode:',error.message);
+    }
     this.overlay = overlay;
     this.resize();
   }
@@ -183,8 +238,9 @@ export class Ocean {
     const { clientWidth:w, clientHeight:h }=this.water.canvas;
     if (!w || !h) return;
     this.w=w;this.h=h;
-    this.water.resize(w,h);
-    this.mesh?.resize(w,h);
+    const ratio = Math.min(devicePixelRatio || 1, matchMedia('(pointer:coarse)').matches?1.5:1.75);
+    this.water.resize(w,h,ratio);
+    this.mesh?.resize(w,h,ratio);
     this.sky=skyline(w,h);
   }
   render(game,time,mode) {
@@ -193,11 +249,17 @@ export class Ocean {
     if (mode==='2D') return this.flat(c,game,time);
     c.drawImage(this.sky,0,0,w,h);
     const focal=Math.min(.97,w/h*.7);
-    const eye=11.7;
-    const offset=game.x*.45, lift=(.67-horizon)*eye/focal+.62;
+    const eye=this.high?18:11.7, pitch=this.high?-.17:0;
+    const plane=horizon-focal*Math.tan(pitch);
+    const rise=(.67-plane)/focal;
+    const lift=eye*(rise-Math.tan(pitch))/(1+rise*Math.tan(pitch))+.62;
+    const cam=this.camera;
+    Object.assign(cam,{x:game.x*(this.high ? .24 : .45),y:lift,z:-eye,focal,horizon:plane,pitch});
     const travel=game.distance;
-    m.begin({ x:offset, y:lift, z:-eye, focal, horizon });
-    cliffs(m,travel);
+    m.begin(cam, { ...game.course.sun, color:0xffe9d0,
+      shadow:{y:0,color:0x161036,opacity:.50} });
+    cliffs(m,travel,this.maps);
+    m.material();
     for (const row of game.course.rows) {
       const z=row.z-travel;
       if (z>172 || z< -9) continue;
@@ -211,6 +273,7 @@ export class Ocean {
         m.box(i-9.5,7+j,goal,1,1,.4,(i+j)%2?0xffeee6:0x272847);
       }
     }
+    m.material({lit:false});
     racer(m,game.x,time,-game.vx*.012);
     m.end();
   }

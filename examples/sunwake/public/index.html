@@ -22,6 +22,10 @@
         <button id="flat" aria-pressed="false">2D</button>
         <button id="perspective" aria-pressed="true">3D</button>
       </div>
+      <button class="icon camera" id="camera" title="Change camera (C)" aria-label="Camera: Chase. Switch to High">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg>
+        <span>Chase</span>
+      </button>
       <button class="icon" id="pause" aria-label="Pause game" title="Pause (P)" disabled>
         <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></svg>
       </button>
@@ -32,6 +36,7 @@
   </header>
   <section id="stage" aria-label="Sunwake racing course">
     <canvas id="water"></canvas><canvas id="world"></canvas>
+    <div id="view-label" role="status"></div>
     <div class="hud">
       <div class="points"><small>Score</small><strong id="score">000000</strong></div>
       <div class="course">

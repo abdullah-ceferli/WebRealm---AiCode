@@ -66,6 +66,10 @@ export class Controls {
     this.keys = new Set();
     this.pointer = null;
     this.events = new AbortController();
+    // Avoid browser panning during a drag, without disabling zoom on the page.
+    const oldAction = surface.style.touchAction;
+    surface.style.touchAction = 'none';
+    this.events.signal.addEventListener('abort', () => { surface.style.touchAction = oldAction; });
     const options = { signal: this.events.signal };
     window.addEventListener('keydown', e => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.target.matches('input,textarea,select,[contenteditable]')) return;
@@ -125,31 +129,94 @@ export class Surface {
   }
 }
 
-// Batched flat-shaded geometry. X right, Y up, Z forward. GPU depth testing
-// and perspective division handle occlusion, including intersecting triangles.
+// World coordinates are X right, Y up and Z forward. All angles are radians.
+export class Camera {
+  constructor(options = {}) {
+    Object.assign(this, {
+      x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, focal: .85, horizon: .5,
+      near: .2, far: 200, fog: 155, fogColor: 0xe3708a,
+    }, options);
+  }
+  lookAt(x, y, z) {
+    const dx = x - this.x, dy = y - this.y, dz = z - this.z;
+    if (dx || dy || dz) {
+      if (dx || dz) this.yaw = Math.atan2(dx, dz);
+      this.pitch = Math.atan2(dy, Math.hypot(dx, dz));
+    }
+    return this;
+  }
+  // Column-major inverse rotation, with roll about the viewing direction.
+  basis() {
+    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const cr = Math.cos(this.roll), sr = Math.sin(this.roll);
+    return [
+      cr*cy - sr*sy*sp, -sr*cy - cr*sy*sp, sy*cp,
+      sr*cp, cr*cp, sp,
+      -cr*sy - sr*cy*sp, sr*sy - cr*cy*sp, cy*cp
+    ];
+  }
+}
+
 const vertex = `
   attribute vec3 position;
   attribute vec3 color;
-  uniform vec3 eye;
+  attribute vec3 normal;
+  attribute vec2 uv;
+  uniform vec3 eye, sun, sunlight;
+  uniform mat3 view;
   uniform vec4 lens;
-  varying vec3 tint;
-  void main(){
-    vec3 p = position - eye;
-    gl_Position = vec4(p.x*lens.x, p.y*lens.y+p.z*lens.z,
-                       p.z*1.002 - .4004, p.z);
-    tint = mix(color,vec3(.89,.44,.54),smoothstep(lens.w*.20,lens.w,p.z)*.90);
+  uniform vec2 depth;
+  uniform float ambient, plane;
+  uniform bool shade, shadow;
+  varying mediump vec3 tint;
+  varying mediump vec2 texCoord;
+  varying mediump float haze;
+  void main() {
+    vec3 world = position;
+    if (shadow) world -= sun * (max(position.y - plane, 0.0) / max(sun.y, 0.001));
+    vec3 p = view * (world - eye);
+    gl_Position = vec4(p.x*lens.x, p.y*lens.y + p.z*lens.z,
+                       p.z*depth.x + depth.y, p.z);
+    texCoord = uv;
+    haze = smoothstep(lens.w*.20, lens.w, p.z);
+    // Double-sided facets, including v0.1 geometry with mixed winding.
+    vec3 n = dot(normal, eye-position) < 0.0 ? -normal : normal;
+    tint = color;
+    if (shade) tint *= ambient + sunlight * max(dot(n, sun), 0.0);
   }`;
+
 const fragment = `
   precision mediump float;
-  varying vec3 tint;
-  void main(){gl_FragColor=vec4(tint,1.0);}`;
+  uniform sampler2D image;
+  uniform vec3 fogColor;
+  uniform vec4 shadowColor;
+  uniform bool shadow, textured;
+  varying mediump vec2 texCoord;
+  varying mediump vec3 tint;
+  varying mediump float haze;
+  void main() {
+    vec4 texel = textured ? texture2D(image, texCoord) : vec4(1.0);
+    if (texel.a < .5) discard;
+    if (shadow) gl_FragColor = vec4(shadowColor.rgb, shadowColor.a*(1.0-haze));
+    else gl_FragColor = vec4(mix(tint*texel.rgb, fogColor, haze*.90), 1.0);
+  }`;
+
+const rgb = c => [(c >> 16 & 255)/255, (c >> 8 & 255)/255, (c & 255)/255];
+const stride = 11, uv0 = [0,0], uv1 = [1,0], uv2 = [1,1], uv3 = [0,1];
+const quadUV = [uv0,uv1,uv2,uv3];
+const powerOfTwo = n => n > 0 && (n & (n-1)) === 0;
 
 export class Mesh {
   constructor(canvas) {
     this.canvas = canvas;
     this.data = new Float32Array(65536);
     this.used = 0;
-    const gl = this.gl = canvas.getContext('webgl', { antialias: true, alpha: true });
+    this.maps = new Set();
+    this.batches = [];
+    const gl = this.gl = canvas.getContext('webgl', {
+      antialias: true, alpha: true, premultipliedAlpha: false
+    });
     if (!gl) throw new Error('WebGL unavailable');
     this.init();
     canvas.addEventListener('webglcontextlost', event => event.preventDefault());
@@ -169,44 +236,121 @@ export class Mesh {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    for (const [name, offset] of [['position', 0], ['color', 12]]) {
+    for (const [name, count, offset] of [['position',3,0],['color',3,3],['normal',3,6],['uv',2,9]]) {
       const id = gl.getAttribLocation(program, name);
       gl.enableVertexAttribArray(id);
-      gl.vertexAttribPointer(id, 3, gl.FLOAT, false, 24, offset);
+      gl.vertexAttribPointer(id, count, gl.FLOAT, false, stride*4, offset*4);
     }
-    this.eye = gl.getUniformLocation(program, 'eye');
-    this.lens = gl.getUniformLocation(program, 'lens');
+    this.u = {};
+    for (const name of ['eye','view','lens','depth','sun','sunlight','ambient','plane',
+                        'shade','shadow','fogColor','shadowColor','textured','image']) {
+      this.u[name] = gl.getUniformLocation(program, name);
+    }
+    gl.uniform1i(this.u.image, 0);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
+    // WebGL requires a complete sampler even for untextured draw calls.
+    this.white = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.white);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));
+    for (const map of this.maps) this.upload(map);
+  }
+  texture(source, {repeat=false}={}) {
+    const w = source.naturalWidth ?? source.width, h = source.naturalHeight ?? source.height;
+    if (!w || !h || Math.max(w,h)>this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE))
+      throw new RangeError('Use a loaded image or canvas within the GPU size limit');
+    if (repeat && !(powerOfTwo(w) && powerOfTwo(h)))
+      throw new RangeError('Repeating WebGL 1 textures need power-of-two dimensions');
+    const map = {source,repeat};
+    this.upload(map);
+    this.maps.add(map);
+    return map;
+  }
+  upload(map) {
+    const gl = this.gl;
+    map.handle = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,map.handle);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,map.source);
+    const wrap = map.repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, map.repeat ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    if (map.repeat) gl.generateMipmap(gl.TEXTURE_2D);
+  }
+  release(map) {
+    if (this.maps.delete(map)) this.gl.deleteTexture(map.handle);
   }
   resize(width, height, ratio = Math.min(window.devicePixelRatio || 1, 1.75)) {
-    this.canvas.width = Math.round(width * ratio);
-    this.canvas.height = Math.round(height * ratio);
+    const scale = Math.min(ratio, Math.sqrt(3000000 / Math.max(1,width*height)));
+    this.canvas.width = Math.max(1,Math.round(width*scale));
+    this.canvas.height = Math.max(1,Math.round(height*scale));
   }
-  begin({ x = 0, y = 0, z = 0, focal = .85, horizon = .5, fog = 155 } = {}) {
-    const gl = this.gl;
+  begin(camera={}, light=null) {
+    const cam = camera instanceof Camera ? camera : new Camera(camera);
+    const {x,y,z,focal,horizon,fog,near,far,fogColor} = cam;
+    if (!(near>0 && far>near && focal>0 && fog>0)) throw new RangeError('Invalid camera lens');
+    const gl = this.gl, u = this.u;
     this.used = 0;
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    this.batches.length = 0;
+    this.material();
+    gl.viewport(0,0,this.canvas.width,this.canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniform3f(this.eye, x, y, z);
-    gl.uniform4f(this.lens, 2 * focal * this.canvas.height / this.canvas.width, 2 * focal, 1 - 2 * horizon, fog);
+    gl.uniform3f(u.eye,x,y,z);
+    gl.uniformMatrix3fv(u.view,false,cam.basis());
+    gl.uniform4f(u.lens,2*focal*this.canvas.height/this.canvas.width,2*focal,1-2*horizon,fog);
+    gl.uniform2f(u.depth,(far+near)/(far-near),-2*near*far/(far-near));
+    gl.uniform3fv(u.fogColor,rgb(fogColor));
+    const sun = light?.direction ?? [0,1,0];
+    const length = Math.hypot(...sun);
+    if (sun.length!==3 || !Number.isFinite(length) || !length) throw new RangeError('Invalid light direction');
+    gl.uniform3fv(u.sun,sun.map(v=>v/length));
+    gl.uniform3fv(u.sunlight,rgb(light?.color ?? 0xffffff).map(v=>v*(light?.strength ?? .65)));
+    gl.uniform1f(u.ambient,light?.ambient ?? .52);
+    this.lighting = Boolean(light);
+    const shadow = light?.shadow;
+    this.shadows = Boolean(shadow) && sun[1]/length > .01;
+    if (this.shadows) {
+      gl.uniform1f(u.plane,shadow.y ?? 0);
+      gl.uniform4f(u.shadowColor,...rgb(shadow.color ?? 0x10162c),clamp(shadow.opacity ?? .40,0,1));
+    }
   }
-  tri(a,b,c,color) {
-    if (this.used + 18 > this.data.length) {
+  material({map=null,lit=true,cast=true}={}) {
+    if (map && !this.maps.has(map)) throw new Error('Unknown texture');
+    this.map = map;
+    this.lit = lit;
+    this.cast = cast;
+  }
+  tri(a,b,c,color=0xffffff,ta=uv0,tb=uv1,tc=uv2) {
+    let batch = this.batches[this.batches.length-1];
+    if (!batch || batch.map!==this.map || batch.lit!==this.lit || batch.cast!==this.cast) {
+      batch={map:this.map,lit:this.lit,cast:this.cast,first:this.used/stride,count:0};
+      this.batches.push(batch);
+    }
+    batch.count+=3;
+    if (this.used + stride*3 > this.data.length) {
       const larger = new Float32Array(this.data.length * 2);
       larger.set(this.data);
       this.data = larger;
     }
-    const r = (color >> 16 & 255) / 255, g = (color >> 8 & 255) / 255, bl = (color & 255) / 255;
-    const d = this.data;
-    for (const p of [a,b,c]) {
-      d[this.used++] = p[0]; d[this.used++] = p[1]; d[this.used++] = p[2];
-      d[this.used++] = r; d[this.used++] = g; d[this.used++] = bl;
+    const ax=b[0]-a[0],ay=b[1]-a[1],az=b[2]-a[2];
+    const bx=c[0]-a[0],by=c[1]-a[1],bz=c[2]-a[2];
+    const nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx;
+    const inv=1/(Math.sqrt(nx*nx+ny*ny+nz*nz)||1);
+    const r=(color>>16&255)/255,g=(color>>8&255)/255,bl=(color&255)/255;
+    const d=this.data;
+    let j=this.used;
+    for(let i=0;i<3;i++){
+      const p=i===0?a:i===1?b:c, uv=i===0?ta:i===1?tb:tc;
+      d[j++]=p[0]; d[j++]=p[1]; d[j++]=p[2];
+      d[j++]=r; d[j++]=g; d[j++]=bl;
+      d[j++]=nx*inv; d[j++]=ny*inv; d[j++]=nz*inv;
+      d[j++]=uv[0]; d[j++]=uv[1];
     }
+    this.used=j;
   }
-  quad(a,b,c,d,color) {
-    this.tri(a,b,c,color);
-    this.tri(a,c,d,color);
+  quad(a,b,c,d,color,uv=quadUV) {
+    this.tri(a,b,c,color,uv[0],uv[1],uv[2]);
+    this.tri(a,c,d,color,uv[0],uv[2],uv[3]);
   }
   box(x,y,z,w,h,d,color) {
     const p = (a,b,c) => [x+a*w/2,y+b*h/2,z+c*d/2];
@@ -217,8 +361,19 @@ export class Mesh {
     }
   }
   end() {
-    const gl = this.gl;
+    const gl = this.gl, u=this.u;
     gl.bufferData(gl.ARRAY_BUFFER, this.data.subarray(0,this.used), gl.DYNAMIC_DRAW);
-    gl.drawArrays(gl.TRIANGLES, 0, this.used/6);
+    // Project casters before the opaque pass. Depth resolves the silhouette
+    // once, so overlapping faces do not darken the same shadow repeatedly.
+    for (let pass=this.shadows?1:0; pass>=0; pass--) {
+      gl.uniform1i(u.shadow,pass);
+      for (const batch of this.batches) {
+        if (pass && !batch.cast) continue;
+        gl.uniform1i(u.shade,!pass && this.lighting && batch.lit);
+        gl.uniform1i(u.textured,Boolean(batch.map));
+        gl.bindTexture(gl.TEXTURE_2D,batch.map?.handle ?? this.white);
+        gl.drawArrays(gl.TRIANGLES,batch.first,batch.count);
+      }
+    }
   }
 }

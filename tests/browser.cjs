@@ -59,9 +59,106 @@ const timeout=setTimeout(()=>{stop();process.exit(2)},75000);
   await send('Page.navigate',{url:app});
   await wait(()=>js("document.querySelector('#stage')?.dataset.state==='ready'"));
   await size(1366,850);
-  console.log("WebGL available",await js("!document.querySelector('#perspective').disabled"));
+  assert.ok(await js("!document.querySelector('#perspective').disabled"),"3D renderer failed to start");
   await capture("sunwake");
-  await size(390,844); await capture("phone");
+  fs.writeFileSync("target/sunwake.webp",Buffer.from((await send("Page.captureScreenshot",{format:"webp",quality:91})).data,"base64"));
+  const pixels=await js(`(async()=>{
+    const {Mesh,Camera}=await import('/webrealm.js');
+    const m=new Mesh(document.createElement('canvas')), gl=m.gl;
+    const source=document.createElement('canvas');
+    source.width=source.height=4;
+    const ctx=source.getContext('2d');
+    ctx.fillStyle='#00ff00';ctx.fillRect(0,0,4,4);
+    const map=m.texture(source,{repeat:true});
+    const cam=new Camera({x:4,y:2,z:0}).lookAt(0,1,4);
+    m.resize(96,96,1);
+    const render=(lit,cast)=>{
+      m.begin(cam,{direction:[-1,1,0],strength:0,ambient:.4,shadow:{opacity:.5}});
+      m.material({map,lit,cast});
+      m.box(0,1,4,1,1,1,0xffffff);m.end();
+      const p=new Uint8Array(96*96*4);
+      gl.readPixels(0,0,96,96,gl.RGBA,gl.UNSIGNED_BYTE,p);
+      return [p[(48*96+48)*4+1],p.filter((v,i)=>i%4===3&&v>115&&v<140).length];
+    };
+    const base=render(false,false),lit=render(true,true);
+    m.release(map);
+    let invalid=false;
+    try{m.material({map})}catch{invalid=true}
+    return {base,lit,invalid,error:gl.getError()};
+  })()`);
+  assert.equal(pixels.base[0],255);
+  assert.ok(Math.abs(pixels.lit[0]-102)<=1 && pixels.lit[1]>pixels.base[1],JSON.stringify(pixels));
+  assert.equal(pixels.error,0);assert.equal(pixels.invalid,true);
+  await send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});
+  const mobile=async(width,height)=>{
+    await send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:2,mobile:true});
+    await sleep(300);
+    const fit=await js(`document.documentElement.scrollWidth<=innerWidth &&
+      [...document.querySelectorAll('button:not([hidden]),#stage')].every(b=>{
+        const r=b.getBoundingClientRect();
+        return !r.width || (r.top>=0 && r.left>=0 && r.bottom<=innerHeight+1 &&
+          r.right<=innerWidth+1 && r.height>=44 && r.width>=44);
+      })`);
+    assert.ok(fit,'Controls out of bounds at '+width+'x'+height);
+  };
+  const touch=(type,...touchPoints)=>send('Input.dispatchTouchEvent',{type,touchPoints});
+  const tap=async id=>{
+    const point=await js(`(()=>{const r=document.getElementById('`+id+`').getBoundingClientRect();
+      return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+    await touch('touchStart',point);
+    await touch('touchEnd');await sleep(150);
+  };
+  await mobile(320,568);await mobile(390,844);await capture("phone");
+  await tap("camera");
+  assert.equal(await js("document.querySelector('#camera span').textContent"),'High');
+  await capture("high");
+  await tap("camera");await tap("flat");await tap("play");
+  await wait(()=>js("document.querySelector('#stage').dataset.state==='running'"));
+  // Find the white wings of the 2D racer to check that a real drag steers the craft.
+  const position=()=>js(`(()=>{
+    const c=document.querySelector('#water'),y=Math.floor(c.height*.658);
+    const p=c.getContext('2d').getImageData(0,y,c.width,1).data;
+    let x=0,count=0;
+    for(let i=0;i<p.length;i+=4)if(p[i]===255 && p[i+1]===244 && p[i+2]===221){x+=i/4;count++}
+    return count ? x/count/c.width : 0;
+  })()`);
+  await touch('touchStart',{x:190,y:440});
+  await touch('touchMove',{x:315,y:440});
+  await wait(async()=>await position()>.62);
+  await touch('touchEnd');await tap('pause');
+  assert.equal(await js("document.querySelector('#stage').dataset.state"),'paused');
+  const distance=await js("document.querySelector('#meters').textContent");
+  await mobile(568,320);await capture('small-landscape');
+  await mobile(844,390);await tap('perspective');await capture("landscape");
+  assert.equal(await js("document.querySelector('#meters').textContent"),distance);
+  await tap('play');
+  await wait(()=>js("document.querySelector('#meters').textContent!=="+JSON.stringify(distance)));
+  // Drivers can reclaim a background tab’s context. Verify the live fallback
+  // and restoration of the existing run and texture resources.
+  const canLose=await js(`Boolean(window.loss=document.querySelector('#world').getContext('webgl').getExtension('WEBGL_lose_context'))`);
+  if(canLose){
+    await js("window.loss.loseContext()");
+    await wait(()=>js("document.querySelector('#perspective').disabled && document.querySelector('#world').hidden"));
+    await js("window.loss.restoreContext()");
+    await wait(()=>js("!document.querySelector('#perspective').disabled"));
+    await tap('perspective');
+    await wait(()=>js("!document.querySelector('#world').hidden"));
+    assert.equal(await js("document.querySelector('#world').getContext('webgl').getError()"),0);
+  }
+  const noGL=await send('Page.addScriptToEvaluateOnNewDocument',{source:`
+    const get=HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext=function(kind,...args){
+      return kind==='webgl'?null:get.call(this,kind,...args);
+    };
+  `});
+  await send('Page.navigate',{url:app+'?fallback'});
+  await wait(()=>js("location.search==='?fallback' && document.querySelector('#stage')?.dataset.state==='ready' && document.querySelector('#world').hidden"));
+  assert.ok(await js("document.querySelector('#perspective').disabled && document.querySelector('#camera').disabled"));
+  await send('Page.removeScriptToEvaluateOnNewDocument',{identifier:noGL.identifier});
+  await send('Emulation.setTouchEmulationEnabled',{enabled:false});
+  await send('Page.navigate',{url:app+'?desktop'});
+  await wait(()=>js("location.search==='?desktop' && document.querySelector('#stage')?.dataset.state==='ready'"));
+  console.log("Camera, texture, lighting, shadow pixels, phone layout, touch steering, rotation and Canvas fallback passed.");
   await size(1152,780);
   await js("document.querySelector('#flat').click()");
   await sleep(200);await capture("canvas");
@@ -102,6 +199,7 @@ const timeout=setTimeout(()=>{stop();process.exit(2)},75000);
   await send('Page.navigate',{url:site});
   await wait(()=>js("document.querySelector('output')?.value==='Hello, Bakı!'"));
   await capture("greeting");
+  await size(320,568);
   assert.deepEqual(errors,[]);
   console.log("Course, two views, controls, pause, resume, game over, scoring, retry, HTML and AICode API passed.");
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
